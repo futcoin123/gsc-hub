@@ -95,6 +95,9 @@ All notable changes to this project are documented here. Format loosely follows
   the period, with quantity and remove controls.
 
 ### Changed
+- **mit-hund-urlaub.de removed from the hub** for now (owner, 02.12.2026):
+  it is in no section. Its console and counter are untouched and events are
+  still accepted. To bring it back, delete the domain from `excluded_hosts`.
 - **A new site with the counter shows up in every section.** An own site that
   has sent at least a counter connection check but has no Google console yet
   is now listed not only on the Dashboard, Sites and Site keys but also in

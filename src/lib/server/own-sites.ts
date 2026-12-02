@@ -7,6 +7,7 @@ import type { Db } from './db';
 import { countedHosts, normHost } from './button-clicks';
 import { listAllKnownSites } from './google';
 import { labelKey } from '$lib/utils/site-label';
+import { excludedHosts } from './excluded-hosts';
 
 /** Сайты со счётчиком, которых нет ни в одной консоли (по домену без www). */
 export function hostsWithoutConsole(counted: Iterable<string>, consoleHosts: Iterable<string>): string[] {
@@ -26,5 +27,7 @@ export async function counterOnlyHosts(db: Db, shownConsoleHosts: Iterable<strin
   const keyed = db.prepare('SELECT DISTINCT host FROM counter_key_hosts').all() as { host: string }[];
   const counted = [...countedHosts(db), ...keyed.map((r) => r.host)];
   const known = await listAllKnownSites(db).catch(() => ({ sites: [] as { siteUrl: string }[] }));
-  return hostsWithoutConsole(counted, [...shownConsoleHosts, ...known.sites.map((s) => labelKey(s.siteUrl))]);
+  // Сайты, убранные из хаба, — и здесь нет (excluded-hosts.ts).
+  const excluded = excludedHosts(db);
+  return hostsWithoutConsole(counted, [...shownConsoleHosts, ...known.sites.map((s) => labelKey(s.siteUrl))]).filter((h) => !excluded.has(h));
 }

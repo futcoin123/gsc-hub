@@ -13,6 +13,7 @@ import { bingConfigured, bingTotals, getBing } from '$lib/server/bing';
 import { counterChecks } from '$lib/server/counter-log';
 import { localToday } from '$lib/server/gsc-calendar';
 import { counterOnlyHosts } from '$lib/server/own-sites';
+import { excludedHosts } from '$lib/server/excluded-hosts';
 import { listTeamIps, rememberTeamIp, removeTeamIp, teamLinkToken, ownSkippedToday, cleanIp } from '$lib/server/own-visitors';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -49,7 +50,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   // консоли (её доступ отозван или Google не отдал список): данные счётчика всё
   // равно показываем. Сайты консолей, снятых галочкой в шапке, остаются скрытыми.
   const missing = new Set<string>();
-  for (const r of [...clicks, ...time]) if (!hosts.has(r.host) && (!group || group.has(r.host))) missing.add(r.host);
+  const excluded = excludedHosts(db());
+  for (const r of [...clicks, ...time]) if (!hosts.has(r.host) && (!group || group.has(r.host)) && !excluded.has(r.host)) missing.add(r.host);
   const noConsole: string[] = [];
   if (missing.size) {
     const anywhere = new Set<string>();

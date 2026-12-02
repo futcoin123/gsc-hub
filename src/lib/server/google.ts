@@ -16,6 +16,7 @@ import {
   updateTokens
 } from './accounts';
 import { listHiddenSites } from './hidden';
+import { excludedHosts, isExcluded } from './excluded-hosts';
 import { activeGroupHosts, siteInHosts } from './site-groups';
 import { hostOfSite } from './site-events';
 import { mergePageFragments } from './merge-fragments';
@@ -144,6 +145,17 @@ async function authorizedFetch(
 }
 
 export async function listSitesForAccount(
+  db: Db,
+  acc: AccountRow
+): Promise<SiteRow[]> {
+  // Сайты, убранные из хаба, — ни в одном разделе (excluded-hosts.ts). Фильтр
+  // снаружи кэша: убрал или вернул — видно сразу.
+  const sites = await listSitesForAccountAll(db, acc);
+  const excluded = excludedHosts(db);
+  return excluded.size ? sites.filter((s) => !isExcluded(excluded, s.siteUrl)) : sites;
+}
+
+async function listSitesForAccountAll(
   db: Db,
   acc: AccountRow
 ): Promise<SiteRow[]> {

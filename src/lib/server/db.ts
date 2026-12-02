@@ -125,6 +125,12 @@ CREATE TABLE IF NOT EXISTS indexnow_keys (
   added_at  INTEGER NOT NULL
 );
 
+-- Сайты, убранные из хаба (excluded-hosts.ts): по домену без www, из всех разделов.
+CREATE TABLE IF NOT EXISTS excluded_hosts (
+  host     TEXT PRIMARY KEY,
+  added_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS hidden_sites (
   account_id TEXT NOT NULL,
   site_url   TEXT NOT NULL,
@@ -558,6 +564,14 @@ export function openDb(path: string): Db {
   db.exec('CREATE TABLE IF NOT EXISTS schema_marks (name TEXT PRIMARY KEY)');
   // Доступность: перепроверить все сайты после исправления ложных тревог
   // (отказ поддельному Googlebot, разовые сетевые сбои).
+  // Владелица 02.12.2026: «mit-hund-urlaub.de пока из хаба убрать, попозже опять
+  // добавим». Один раз; вернуть — «Сайты» → «Убраны из хаба».
+  if (!db.prepare("SELECT 1 FROM schema_marks WHERE name = 'exclude-mit-hund-urlaub'").get()) {
+    db.transaction(() => {
+      db.prepare('INSERT OR IGNORE INTO excluded_hosts (host, added_at) VALUES (?, ?)').run('mit-hund-urlaub.de', Date.now());
+      db.prepare("INSERT INTO schema_marks (name) VALUES ('exclude-mit-hund-urlaub')").run();
+    })();
+  }
   if (!db.prepare("SELECT 1 FROM schema_marks WHERE name = 'uptime-v2'").get()) {
     db.transaction(() => {
       db.exec('DELETE FROM uptime_checks;');
