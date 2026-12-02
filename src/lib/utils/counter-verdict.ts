@@ -17,7 +17,11 @@ export interface Finding {
 }
 
 /** С какого числа просмотров отсутствие времени на странице — уже признак поломки. */
-export const MIN_VIEWS_FOR_TIME = 5;
+// 20, а не 5 (02.12.2026): у fut-coins.es и fut-coins.pl было по 5 просмотров без
+// времени, а код страницы время отправляет (проверено в браузере). Такие
+// просмотры — роботы и посетители, ушедшие за секунду: они не сворачивают и не
+// закрывают вкладку, как человек. На маленьком сайте 5 таких — не поломка.
+export const MIN_VIEWS_FOR_TIME = 20;
 
 const sum = (rows: CounterLogRow[], f: (r: CounterLogRow) => boolean) => rows.filter(f).reduce((a, r) => a + r.n, 0);
 const last = (rows: CounterLogRow[], f: (r: CounterLogRow) => boolean) => rows.filter(f).reduce((a, r) => Math.max(a, r.lastAt), 0);

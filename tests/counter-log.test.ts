@@ -224,7 +224,9 @@ describe('переход к оплате без просмотра', () => {
   it('по одному-двум просмотрам отсутствие времени — не поломка', () => {
     const few = [{ kind: 'view', outcome: 'ok', n: 2, lastAt: 1 }];
     expect(counterVerdict(few, String)[0].level).toBe('ok');
-    const many = [{ kind: 'view', outcome: 'ok', n: 9, lastAt: 1 }];
+    // 5 просмотров без времени на маленьком сайте — роботы и ушедшие за секунду, не поломка.
+    expect(counterVerdict([{ kind: 'view', outcome: 'ok', n: 5, lastAt: 1 }], String)[0].level).toBe('ok');
+    const many = [{ kind: 'view', outcome: 'ok', n: 25, lastAt: 1 }];
     expect(counterVerdict(many, String).some((f) => f.level === 'warn' && f.text.includes('Время на странице не приходит'))).toBe(true);
   });
 });

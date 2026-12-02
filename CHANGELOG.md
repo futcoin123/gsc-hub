@@ -95,6 +95,11 @@ All notable changes to this project are documented here. Format loosely follows
   the period, with quantity and remove controls.
 
 ### Changed
+- **Counter check: "no time on page" only from 20 views.** fut-coins.es and
+  fut-coins.pl had 5 views without time although the page code sends it
+  (checked in a browser on the live sites, with futcoin.it and fut-coins.de).
+  Such views are robots and visitors who left within a second; on a small site
+  that is not a fault.
 - **mit-hund-urlaub.de removed from the hub** for now (owner, 02.12.2026):
   it is in no section. Its console and counter are untouched and events are
   still accepted. To bring it back, delete the domain from `excluded_hosts`.
