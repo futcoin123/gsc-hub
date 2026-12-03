@@ -2,6 +2,8 @@
   // «Найти сайт»: статистика одного сайта по домену — Google по всем консолям и
   // счётчик на сайте. Находит и сайты, убранные из общих списков хаба.
   import PeriodNote from '$lib/components/PeriodNote.svelte';
+  import SortTh from '$lib/components/SortTh.svelte';
+  import { TableSort } from '$lib/table-sort.svelte';
 
   let { data } = $props();
   let q = $state('');
@@ -23,6 +25,16 @@
     ['other', 'Прочее']
   ];
   const siteHref = (p: { siteUrl: string; accountId: string }) => `/properties/${encodeURIComponent(p.siteUrl)}?acc=${encodeURIComponent(p.accountId)}`;
+
+  // Сортировка таблиц по клику на заголовок (просьба владелицы 03.12.2026).
+  type Page = NonNullable<typeof data.found>['counter']['pages'][number];
+  type Action = NonNullable<typeof data.found>['counter']['actions'][number];
+  type PK = 'page' | 'views' | 'avg' | 'buttons' | 'checkouts';
+  type AK = 'kind' | 'label' | 'target' | 'page' | 'n';
+  const pageSort = new TableSort<PK>('views', -1, ['views', 'avg', 'buttons', 'checkouts']);
+  const actionSort = new TableSort<AK>(null, 1, ['n']);
+  const pages = $derived(pageSort.apply(data.found?.counter.pages ?? [], (p: Page, k) => (k === 'avg' ? (p.views && p.seconds ? p.seconds / p.views : null) : p[k])));
+  const actions = $derived(actionSort.apply(data.found?.counter.actions ?? [], (a: Action, k) => (k === 'kind' ? (KIND[a.kind] ?? a.kind) : a[k])));
 </script>
 
 <svelte:head><title>Найти сайт · GSC Hub</title></svelte:head>
@@ -35,7 +47,7 @@
       <span class="text-xs text-ink-3">Статистика одного сайта по домену: Google по всем консолям и счётчик на сайте. Находит и сайты, убранные из общих списков.</span>
     </div>
     <form method="GET" class="flex flex-wrap items-center gap-2 px-3 py-3">
-      <input class="input h-8 w-80 text-sm" name="d" bind:value={q} placeholder="домен, например mit-hund-urlaub.de" aria-label="Домен сайта" autocomplete="off" />
+      <input class="input h-8 w-80 text-sm" name="d" bind:value={q}  aria-label="Домен сайта" autocomplete="off" />
       <button class="btn btn-pri btn-sm">Показать</button>
     </form>
 
@@ -97,9 +109,9 @@
             {#if c.pages.length}
               <h3 class="mb-1 text-xs font-semibold text-ink-2">По страницам</h3>
               <table class="app-table mb-3 max-w-4xl rounded border border-line bg-pane" data-nostick>
-                <thead><tr><th>Страница</th><th class="num">Просмотры</th><th class="num">Среднее время</th><th class="num">Кнопки</th><th class="num">Перешли к оплате</th></tr></thead>
+                <thead><tr><SortTh sort={pageSort} k="page" label="Страница" /><SortTh sort={pageSort} k="views" label="Просмотры" num /><SortTh sort={pageSort} k="avg" label="Среднее время" num /><SortTh sort={pageSort} k="buttons" label="Кнопки" num /><SortTh sort={pageSort} k="checkouts" label="Перешли к оплате" num /></tr></thead>
                 <tbody>
-                  {#each c.pages.slice(0, 50) as p (p.page)}
+                  {#each pages.slice(0, 50) as p (p.page)}
                     <tr>
                       <td class="pii max-w-[28rem] break-all"><a class="hover:text-acc hover:underline" href="https://{data.host}{p.page}" target="_blank" rel="noopener noreferrer">{p.page}</a></td>
                       <td class="num app-num">{fmt(p.views)}</td>
@@ -115,9 +127,9 @@
             {#if c.actions.length}
               <h3 class="mb-1 text-xs font-semibold text-ink-2">Что нажимали</h3>
               <table class="app-table mb-3 max-w-5xl rounded border border-line bg-pane" data-nostick>
-                <thead><tr><th>Что</th><th>Текст</th><th>Куда</th><th>На странице</th><th class="num">Раз</th></tr></thead>
+                <thead><tr><SortTh sort={actionSort} k="kind" label="Что" /><SortTh sort={actionSort} k="label" label="Текст" /><SortTh sort={actionSort} k="target" label="Куда" /><SortTh sort={actionSort} k="page" label="На странице" /><SortTh sort={actionSort} k="n" label="Раз" num /></tr></thead>
                 <tbody>
-                  {#each c.actions as a (a.kind + a.label + a.target + a.page)}
+                  {#each actions as a (a.kind + a.label + a.target + a.page)}
                     <tr>
                       <td class="whitespace-nowrap text-xs {a.kind === 'submit' ? 'font-semibold text-up' : 'text-ink-3'}">{KIND[a.kind] ?? a.kind}</td>
                       <td class="pii text-xs">{a.label}</td>

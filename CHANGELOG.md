@@ -13,8 +13,9 @@ All notable changes to this project are documented here. Format loosely follows
   impressions, CTR, position, a link to the full site page) and the site's
   counter (page views, visits by source, average time, bounces, buttons,
   checkouts, per page, what was clicked and where checkout visitors came
-  from). It finds sites removed from the shared lists (mit-hund-urlaub.de)
-  without putting them back there.
+  from; both tables sort by header). It finds sites removed from the shared
+  lists without putting them back there. The search box is empty, with no
+  example domain.
 - **"Ключи карты" (map keywords) section.** The main and secondary keywords of
   the FUT key map in one table: keyword, country, volume (September Google and
   Ahrefs), the site and page that should rank, the site's Google position over
