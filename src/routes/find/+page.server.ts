@@ -13,9 +13,10 @@ import { sourceOf } from '$lib/utils/traffic-source';
 
 // «Найти сайт» (просьба владелицы 03.12.2026): вписать домен и увидеть его
 // статистику. Google — по всем консолям, без фильтров шапки; счётчик — за тот
-// же период, что «Кнопки» (с сегодняшним днём). Скрытые сайты и консоли —
-// только в скрытом режиме (private-mode.ts): без него скрытый домен выглядит как
-// чужой — ни консолей, ни счётчика.
+// же период, что «Кнопки» (с сегодняшним днём). Скрытый сайт (его нет в общих
+// разделах) здесь показывается всем, кто впишет домен (владелица 03.12.2026:
+// «хочу просто заходить и видеть свои данные по единому счётчику»). Скрытые
+// консоли — только в скрытом режиме (private-mode.ts).
 
 const cleanDomain = (raw: string) => raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^sc-domain:/, '').split(/[/?#\s]/)[0].replace(/^www\./, '').replace(/\.$/, '');
 
@@ -35,12 +36,10 @@ export const load: PageServerLoad = async ({ url, locals, cookies }) => {
     : null;
   if (!host) return { q, host: '', period, found: null, priv };
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return { q, host, period, found: null, bad: true, priv };
-  // Скрытый сайт без скрытого режима — как чужой домен: ни консолей, ни счётчика.
   const hidden = excludedHosts(db()).has(host);
-  const shut = hidden && !until;
 
   // ── Google: все property этого домена во всех консолях ──
-  const accounts = shut ? [] : [...listAccounts(db()), ...(until ? listPrivateAccounts(db()) : [])].filter(isUsableAccount);
+  const accounts = [...listAccounts(db()), ...(until ? listPrivateAccounts(db()) : [])].filter(isUsableAccount);
   const lists = await Promise.allSettled(accounts.map((a) => listSitesForAccountAll(db(), a)));
   const props: { siteUrl: string; accountId: string; account: string; permission: string; clicks: number | null; impressions: number | null; position: number | null; error: string | null }[] = [];
   const errors: string[] = [];
@@ -75,7 +74,7 @@ export const load: PageServerLoad = async ({ url, locals, cookies }) => {
   props.sort((a, b) => Number(b.permission !== 'siteUnverifiedUser') - Number(a.permission !== 'siteUnverifiedUser') || (b.impressions ?? -1) - (a.impressions ?? -1));
 
   // ── Счётчик на сайте ──
-  const mine = (r: { host: string }) => !shut && r.host === host;
+  const mine = (r: { host: string }) => r.host === host;
   const clicks = clicksForRange(db(), period.startDate, period.endDate).filter(mine);
   const time = timeForRange(db(), period.startDate, period.endDate).filter(mine);
   const visits = visitStatsForRange(db(), period.startDate, period.endDate).find(mine) ?? { visits: 0, bounces: 0 };
@@ -119,7 +118,7 @@ export const load: PageServerLoad = async ({ url, locals, cookies }) => {
     host,
     period,
     priv,
-    hidden: hidden && !!until,
+    hidden,
     found: {
       props,
       errors,

@@ -111,12 +111,12 @@ All notable changes to this project are documented here. Format loosely follows
 - **Hidden sites and consoles.** A hidden site shows in no section (counter
   key hosts on Buttons included) and "Найти сайт" answers for it as for an
   unknown domain. A hidden console is not in the console list, the header or
-  any report, and its pages return 404 by direct link. Both are visible only
-  in hidden mode, opened for an hour by a secret link the owner alone has (it
-  does not depend on the panel login). In hidden mode "Найти сайт" shows hidden
-  sites' Google and counter data and offers "hide site", "bring back",
-  "connect a hidden console" (hidden from the first moment) and "make
-  public". A hidden site's counter keeps accepting events.
+  any report, and its pages return 404 by direct link. "Найти сайт" still
+  shows a hidden site by its domain (counter and Google from regular
+  consoles). Hidden consoles and the controls ("hide site", "bring back",
+  "connect a hidden console", "make public") are in hidden mode, opened for an
+  hour by the owner's secret link. A hidden site's counter keeps accepting
+  events.
 - **A new site with the counter shows up in every section.** An own site that
   has sent at least a counter connection check but has no Google console yet
   is now listed not only on the Dashboard, Sites and Site keys but also in

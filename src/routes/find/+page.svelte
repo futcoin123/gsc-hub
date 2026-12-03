@@ -1,6 +1,6 @@
 <script lang="ts">
   // «Найти сайт»: статистика одного сайта по домену — Google по всем консолям и
-  // счётчик на сайте. Скрытые сайты — только в скрытом режиме (private-mode.ts).
+  // счётчик на сайте. Скрытый сайт (его нет в общих разделах) здесь виден по домену.
   import PeriodNote from '$lib/components/PeriodNote.svelte';
   import { enhance } from '$app/forms';
   import SortTh from '$lib/components/SortTh.svelte';
@@ -105,7 +105,7 @@
       <div class="space-y-4 px-3 pb-4">
         <div class="flex flex-wrap items-center gap-2">
           <a class="pii text-lg font-semibold text-ink hover:text-acc hover:underline" href="https://{data.host}/" target="_blank" rel="noopener noreferrer">{data.host}</a>
-          {#if data.hidden}<span class="badge badge-muted" title="Скрытый сайт: его нет ни в одном разделе, данные — только здесь в скрытом режиме">скрытый</span>{/if}
+          {#if data.hidden}<span class="badge badge-muted" title="Сайта нет в общих разделах хаба — его данные видны только здесь, по домену">скрыт из общих разделов</span>{/if}
         </div>
 
         <div>

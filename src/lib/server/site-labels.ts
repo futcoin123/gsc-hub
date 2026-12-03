@@ -8,6 +8,7 @@ import { listAllKnownSites } from './google';
 import { labelKey } from '$lib/utils/site-label';
 import { keyMapAll, keyMapTopics } from './key-map';
 import { geoKeywords } from '$lib/utils/key-map';
+import { excludedHosts } from './excluded-hosts';
 
 /** Метка всех сайтов, которые были в панели на 13.11.2026. */
 export const FIRST_LABEL = 'futcoin';
@@ -25,7 +26,9 @@ export function cleanLabel(v: unknown): string | null {
 /** Все метки: домен → метка. */
 export function siteLabels(db: Db): Record<string, string> {
   const rows = db.prepare('SELECT host, label FROM site_labels').all() as { host: string; label: string }[];
-  return Object.fromEntries(rows.map((r) => [r.host, r.label]));
+  // Скрытые сайты (excluded-hosts.ts) — и в метках, которые уходят в браузер, их нет.
+  const hidden = excludedHosts(db);
+  return Object.fromEntries(rows.filter((r) => !hidden.has(r.host)).map((r) => [r.host, r.label]));
 }
 
 export function setSiteLabel(db: Db, hostOrUrl: string, label: unknown, now = Date.now()): void {
