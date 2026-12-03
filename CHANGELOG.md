@@ -8,6 +8,13 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **"Найти сайт" (find a site)** in the menu: type a domain to see one
+  site's numbers for the header period — Google across all consoles (clicks,
+  impressions, CTR, position, a link to the full site page) and the site's
+  counter (page views, visits by source, average time, bounces, buttons,
+  checkouts, per page, what was clicked and where checkout visitors came
+  from). It finds sites removed from the shared lists (mit-hund-urlaub.de)
+  without putting them back there.
 - **"Ключи карты" (map keywords) section.** The main and secondary keywords of
   the FUT key map in one table: keyword, country, volume (September Google and
   Ahrefs), the site and page that should rank, the site's Google position over

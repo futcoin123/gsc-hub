@@ -155,7 +155,8 @@ export async function listSitesForAccount(
   return excluded.size ? sites.filter((s) => !isExcluded(excluded, s.siteUrl)) : sites;
 }
 
-async function listSitesForAccountAll(
+/** Все сайты консоли, включая убранные из хаба (поиск сайта по домену). */
+export async function listSitesForAccountAll(
   db: Db,
   acc: AccountRow
 ): Promise<SiteRow[]> {
