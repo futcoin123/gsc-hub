@@ -82,7 +82,9 @@ export function refreshIfNeeded(db: Db, acc: AccountRow): Promise<string> {
 }
 
 async function doRefresh(db: Db, acc: AccountRow): Promise<string> {
-  const { id, secret } = clientCreds(db);
+  // Консоль со своим клиентом Google (перенесённая из репозитория консолей) —
+  // её токен обновляет только этот клиент; остальные — общий клиент панели.
+  const { id, secret } = acc.client_id && acc.client_secret ? { id: acc.client_id, secret: acc.client_secret } : clientCreds(db);
   const body = new URLSearchParams({
     client_id: id,
     client_secret: secret,

@@ -8,6 +8,15 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **Consoles from the owner's consoles repository.** A console from that
+  repository's `data.json` is connected without the "Connect" button: it has
+  its own Google OAuth client and the panel refreshes its token with it. The
+  keys (email, client, token — no passwords, 2FA or Cloudflare) are encrypted
+  with the server's public key (`node scripts/consoles.mjs data.json --hub …
+  --emails …` → `src/lib/consoles.enc.json`); only the server can read them.
+  On start the console is added (one with the same email is updated in
+  place) and ticked in "Консоли"; its sites come from Google. The first is
+  `todezabap81@` with the 7 fccoins sites.
 - **"Найти сайт" (find a site)** in the menu: type a domain to see one
   site's numbers for the header period — Google across all consoles (clicks,
   impressions, CTR, position, a link to the full site page) and the site's

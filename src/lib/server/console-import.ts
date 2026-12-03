@@ -1,0 +1,87 @@
+// Консоли из репозитория консолей владелицы (seo-rules-google-search-console/
+// rules → data.json; просьба 03.12.2026: «добавь консоль и привяжи её 7 сайтов»).
+// У каждой консоли там свой OAuth-клиент Google и токен — панель обновляет токен
+// этим клиентом (google_accounts.client_id/client_secret). Ключи лежат в
+// репозитории панели зашифрованными открытым ключом сервера, как «Карта ключей
+// FUT» (scripts/consoles.mjs → src/lib/consoles.enc.json): репозиторий открыт
+// всем, прочитать файл может только этот сервер. Пароли, 2FA и Cloudflare в
+// файл не попадают — только почта, клиент и токен.
+//
+// При запуске: новый файл (другой hash) — консоли с такой почтой обновляются на
+// месте (без второй копии), новые добавляются и сразу отмечаются у каждого
+// пользователя в «Консоли». Тот же файл повторно не применяется: удалённую в
+// панели консоль перезапуск не вернёт.
+import type { Db } from './db';
+import bundled from '$lib/consoles.enc.json';
+import { decryptKeyMap, type EncryptedMap } from './key-map';
+import { getConfigValue, setConfigValue } from './config';
+import { gscCacheInvalidate } from './gsc-cache';
+
+export interface ImportedConsole {
+  email: string;
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+}
+
+const SCOPE = 'https://www.googleapis.com/auth/webmasters https://www.googleapis.com/auth/siteverification';
+
+/** Применить файл консолей. Сколько консолей добавлено или обновлено; null — файл не для этого сервера. */
+export function importConsoles(db: Db, enc: EncryptedMap, now: number = Date.now()): number | null {
+  if (!enc?.data || !enc.hash) return null;
+  if (getConfigValue(db, 'CONSOLES_HASH') === enc.hash) return 0;
+  let plain: { consoles?: ImportedConsole[] } | null;
+  try {
+    plain = decryptKeyMap(db, enc) as unknown as { consoles?: ImportedConsole[] } | null;
+  } catch {
+    return null;
+  }
+  if (!plain || !Array.isArray(plain.consoles)) return null;
+  const ok = plain.consoles.filter((c) => c && /@/.test(c.email ?? '') && c.clientId && c.clientSecret && c.refreshToken);
+  const ids: string[] = [];
+  db.transaction(() => {
+    const sec = Math.floor(now / 1000);
+    for (const c of ok) {
+      const email = c.email.trim().toLowerCase();
+      const had = db.prepare('SELECT id FROM google_accounts WHERE lower(email) = ?').get(email) as { id: string } | undefined;
+      if (had) {
+        db.prepare(
+          `UPDATE google_accounts SET client_id = ?, client_secret = ?, refresh_token = ?, access_token = '', expires_at = 0,
+             scope = ?, status = 'active', last_error = NULL, connected_at = ?, status_at = ? WHERE id = ?`
+        ).run(c.clientId, c.clientSecret, c.refreshToken, SCOPE, sec, sec, had.id);
+        ids.push(had.id);
+      } else {
+        const id = `imp:${email}`;
+        db.prepare(
+          `INSERT INTO google_accounts (id, email, label, access_token, refresh_token, expires_at, scope, status, last_error, added_at, owner_id, connected_at, status_at, client_id, client_secret)
+           VALUES (?, ?, NULL, '', ?, 0, ?, 'active', NULL, ?, NULL, ?, ?, ?, ?)`
+        ).run(id, email, c.refreshToken, SCOPE, sec, sec, sec, c.clientId, c.clientSecret);
+        ids.push(id);
+      }
+    }
+    // У кого в «Консоли» уже свой выбор — новая консоль в нём сразу отмечена.
+    const rows = db.prepare("SELECT user_id, value FROM user_selection WHERE kind = 'accounts'").all() as { user_id: string; value: string }[];
+    for (const r of rows) {
+      let list: string[] = [];
+      try {
+        const v = JSON.parse(r.value);
+        if (Array.isArray(v)) list = v.filter((x): x is string => typeof x === 'string');
+      } catch {
+        /* битый выбор — перепишем */
+      }
+      const next = [...new Set([...list, ...ids])];
+      db.prepare("UPDATE user_selection SET value = ?, updated_at = ? WHERE user_id = ? AND kind = 'accounts'").run(JSON.stringify(next), now, r.user_id);
+    }
+    setConfigValue(db, 'CONSOLES_HASH', enc.hash!);
+  })();
+  for (const id of ids) gscCacheInvalidate(`sites:${id}`);
+  return ids.length;
+}
+
+const synced = new WeakSet<Db>();
+/** Один раз за запуск сервера: консоли из репозитория → база. */
+export function syncConsoles(db: Db, enc: EncryptedMap = bundled as EncryptedMap): number | null {
+  if (synced.has(db)) return 0;
+  synced.add(db);
+  return importConsoles(db, enc);
+}

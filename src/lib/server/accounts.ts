@@ -14,6 +14,9 @@ export interface AccountRow {
   in_use: number;
   /** 1 — скрытая консоль: нет ни в одном списке и отчёте (private-mode.ts). */
   is_private: number;
+  /** Свой OAuth-клиент консоли (console-import.ts); null — общий клиент панели. */
+  client_id: string | null;
+  client_secret: string | null;
 }
 
 export interface UpsertInput {

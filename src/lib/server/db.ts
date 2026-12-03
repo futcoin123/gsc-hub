@@ -635,6 +635,11 @@ export function openDb(path: string): Db {
   if (!cols.some((c) => c.name === 'is_private')) {
     db.exec('ALTER TABLE google_accounts ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0');
   }
+  // Свой OAuth-клиент консоли (console-import.ts): токен консоли, выданный её
+  // собственным клиентом Google, обновляется только этим клиентом. NULL — общий
+  // клиент панели (GOOGLE_CLIENT_ID), как у консолей, подключённых кнопкой.
+  if (!cols.some((c) => c.name === 'client_id')) db.exec('ALTER TABLE google_accounts ADD COLUMN client_id TEXT');
+  if (!cols.some((c) => c.name === 'client_secret')) db.exec('ALTER TABLE google_accounts ADD COLUMN client_secret TEXT');
 
   // Область ключа: JSON-массив siteUrl. Пусто — все сайты, поэтому ключи,
   // выданные до появления колонки, продолжают работать как раньше.
