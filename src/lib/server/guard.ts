@@ -8,6 +8,8 @@ import { env } from '$env/dynamic/private';
 import { getConfigValue, isSetupComplete } from './config';
 import { isExposedRequest } from './exposure';
 import { clientIp, rememberTeamIp } from './own-visitors';
+import { isPrivateAccount } from './accounts';
+import { unlockedUntil } from './private-mode';
 
 export function isPublicPath(path: string): boolean {
   return (
@@ -155,6 +157,14 @@ export const authGuard: Handle = async ({ event, resolve }) => {
 
   const effectiveUser = decision.asLocalAdmin ? LOCAL_ADMIN : user;
   event.locals.user = effectiveUser;
+  // Скрытая консоль: её страницы и данные (?acc=…) — только в скрытом режиме
+  // (private-mode.ts); без него — как будто такой консоли нет.
+  const accParam = event.url.searchParams.get('acc');
+  if (accParam && isPrivateAccount(database, accParam) && !unlockedUntil(database, event.cookies)) {
+    return als.run({ userId: effectiveUser?.id ?? null }, async () => {
+      throw error(404, 'Not found');
+    });
+  }
   // Кто заходит в панель — свой: его визиты на сайты не считаются (own-visitors.ts).
   if (effectiveUser) {
     try {

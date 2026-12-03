@@ -2,7 +2,8 @@ import { SvelteKitAuth } from '@auth/sveltekit';
 import Google from '@auth/core/providers/google';
 import { env as privateEnv } from '$env/dynamic/private';
 import { db } from '$lib/server/db';
-import { upsertAccount } from '$lib/server/accounts';
+import { upsertAccount, setAccountPrivate } from '$lib/server/accounts';
+import { consumePrivateConnect } from '$lib/server/private-mode';
 import { gscCacheInvalidate } from '$lib/server/gsc-cache';
 import { als } from '$lib/server/request-context';
 import {
@@ -62,6 +63,9 @@ export const { handle, signIn, signOut } = SvelteKitAuth(async () => {
           console.error('[auth] upsertAccount failed:', err);
           return '/?error=db_error';
         }
+        // Подключение из «Найти сайт» в скрытом режиме — консоль сразу скрытая,
+        // ни в одном списке она не появляется (private-mode.ts).
+        if (consumePrivateConnect(db())) setAccountPrivate(db(), profile.sub, true);
         // A (re)connected account may present a different site list — the cached
         // one must not outlive the tokens it was fetched with.
         gscCacheInvalidate(`sites:${profile.sub}`);

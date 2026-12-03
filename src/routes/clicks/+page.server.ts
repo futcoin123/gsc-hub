@@ -106,7 +106,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     // последней успешной проверки связи (если она была за 7 дней), иначе за 7 дней.
     counterLog: Object.fromEntries(Object.entries(counterChecks(db(), localToday(Date.now() - 6 * 86400_000))).filter(([h]) => mine(h))),
     counterLogStart: (db().prepare('SELECT substr(MIN(day), 1, 10) AS d FROM counter_log').get() as { d: string | null }).d,
-    gscImpr, gscErr, noConsole, bing, bingState, bingLatest, lastSeen: seen, errors, workerCode: workerScript(url.origin), counterKey: ensureCounterKey(db()), keys: listCounterKeys(db()),
+    gscImpr, gscErr, noConsole, bing, bingState, bingLatest, lastSeen: seen, errors, workerCode: workerScript(url.origin), counterKey: ensureCounterKey(db()),
+    // Скрытые сайты не видны и в «С каких сайтов приходит» ключа (excluded-hosts.ts).
+    keys: listCounterKeys(db()).map((k) => ({ ...k, hosts: k.hosts.filter((h) => !excluded.has(h)) })),
     // Свои визиты и роботы не в статистику (own-visitors.ts): IP своих, ссылка для сотрудников, сколько не засчитано сегодня.
     team: { ips: listTeamIps(db()), link: `${url.origin}/svoi/${teamLinkToken(db())}`, today: ownSkippedToday(db(), localToday()) } };
 };

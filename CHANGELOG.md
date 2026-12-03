@@ -108,9 +108,15 @@ All notable changes to this project are documented here. Format loosely follows
   (checked in a browser on the live sites, with futcoin.it and fut-coins.de).
   Such views are robots and visitors who left within a second; on a small site
   that is not a fault.
-- **mit-hund-urlaub.de removed from the hub** for now (owner, 02.12.2026):
-  it is in no section. Its console and counter are untouched and events are
-  still accepted. To bring it back, delete the domain from `excluded_hosts`.
+- **Hidden sites and consoles.** A hidden site shows in no section (counter
+  key hosts on Buttons included) and "Найти сайт" answers for it as for an
+  unknown domain. A hidden console is not in the console list, the header or
+  any report, and its pages return 404 by direct link. Both are visible only
+  in hidden mode, opened for an hour by a secret link the owner alone has (it
+  does not depend on the panel login). In hidden mode "Найти сайт" shows hidden
+  sites' Google and counter data and offers "hide site", "bring back",
+  "connect a hidden console" (hidden from the first moment) and "make
+  public". A hidden site's counter keeps accepting events.
 - **A new site with the counter shows up in every section.** An own site that
   has sent at least a counter connection check but has no Google console yet
   is now listed not only on the Dashboard, Sites and Site keys but also in

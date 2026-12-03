@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS indexnow_keys (
   added_at  INTEGER NOT NULL
 );
 
--- Сайты, убранные из хаба (excluded-hosts.ts): по домену без www, из всех разделов.
+-- Скрытые сайты (excluded-hosts.ts): по домену без www, ни в одном разделе.
 CREATE TABLE IF NOT EXISTS excluded_hosts (
   host     TEXT PRIMARY KEY,
   added_at INTEGER NOT NULL
@@ -564,14 +564,6 @@ export function openDb(path: string): Db {
   db.exec('CREATE TABLE IF NOT EXISTS schema_marks (name TEXT PRIMARY KEY)');
   // Доступность: перепроверить все сайты после исправления ложных тревог
   // (отказ поддельному Googlebot, разовые сетевые сбои).
-  // Владелица 02.12.2026: «mit-hund-urlaub.de пока из хаба убрать, попозже опять
-  // добавим». Один раз; вернуть — «Сайты» → «Убраны из хаба».
-  if (!db.prepare("SELECT 1 FROM schema_marks WHERE name = 'exclude-mit-hund-urlaub'").get()) {
-    db.transaction(() => {
-      db.prepare('INSERT OR IGNORE INTO excluded_hosts (host, added_at) VALUES (?, ?)').run('mit-hund-urlaub.de', Date.now());
-      db.prepare("INSERT INTO schema_marks (name) VALUES ('exclude-mit-hund-urlaub')").run();
-    })();
-  }
   if (!db.prepare("SELECT 1 FROM schema_marks WHERE name = 'uptime-v2'").get()) {
     db.transaction(() => {
       db.exec('DELETE FROM uptime_checks;');
@@ -637,6 +629,11 @@ export function openDb(path: string): Db {
   // По умолчанию 1, чтобы уже подключённые консоли работали как раньше.
   if (!cols.some((c) => c.name === 'in_use')) {
     db.exec('ALTER TABLE google_accounts ADD COLUMN in_use INTEGER NOT NULL DEFAULT 1');
+  }
+  // Скрытая консоль (private-mode.ts): её нет ни в одном списке и отчёте,
+  // данные — только в «Найти сайт» после секретной ссылки.
+  if (!cols.some((c) => c.name === 'is_private')) {
+    db.exec('ALTER TABLE google_accounts ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0');
   }
 
   // Область ключа: JSON-массив siteUrl. Пусто — все сайты, поэтому ключи,

@@ -17,6 +17,7 @@ export type ConfigKey =
   | 'DATAFORSEO_PASSWORD'
   | 'COUNTER_KEY'
   | 'TEAM_LINK_TOKEN'
+  | 'PRIVATE_CONNECT_UNTIL'
   | 'UPTIME_INTERVAL_H';
 
 function envVal(key: ConfigKey): string | undefined {

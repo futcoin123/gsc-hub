@@ -182,7 +182,7 @@
   const checkOf = (h: string) => checks.find((c: { h: string }) => c.h === h);
   // Подпись у сайта, от которого ещё не записано событий: проверка связи
   // (gsc_ping) — не событие и не отказ. Раньше удачная проверка без посетителей
-  // называлась «события отброшены» (mit-hund-urlaub.de, 17.11.2026).
+  // называлась «события отброшены» (17.11.2026).
   function quietLabel(h: string): string {
     const rows = (data.counterLog[h]?.rows ?? []) as { kind: string; outcome: string }[];
     // Свои и роботы — не поломка.

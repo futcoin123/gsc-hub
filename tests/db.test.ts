@@ -37,7 +37,7 @@ describe('db', () => {
     const names = cols.map((c) => c.name).sort();
     expect(names).toEqual(
       [
-        'access_token', 'added_at', 'connected_at', 'email', 'expires_at', 'id', 'in_use', 'label',
+        'access_token', 'added_at', 'connected_at', 'email', 'expires_at', 'id', 'in_use', 'is_private', 'label',
         'last_error', 'owner_id', 'refresh_token', 'scope', 'status', 'status_at'
       ].sort()
     );

@@ -12,6 +12,8 @@ export interface AccountRow {
   connected_at: number | null; status_at: number | null;
   /** 1 — консоль участвует в отчётах, 0 — выключена галочкой «Использовать». */
   in_use: number;
+  /** 1 — скрытая консоль: нет ни в одном списке и отчёте (private-mode.ts). */
+  is_private: number;
 }
 
 export interface UpsertInput {
@@ -46,10 +48,11 @@ export function upsertAccount(db: Db, a: UpsertInput): void {
   ).run({ ...a, owner_id: a.owner_id ?? null, added_at: now });
 }
 
+/** Консоли панели. Скрытые (is_private) — нигде: ни в списке консолей, ни в шапке, ни в отчётах. */
 export function listAccounts(db: Db, ownerId?: string): AccountRow[] {
   const rows = ownerId
-    ? (db.prepare('SELECT * FROM google_accounts WHERE owner_id = ? ORDER BY added_at ASC, rowid ASC').all(ownerId) as AccountRow[])
-    : (db.prepare('SELECT * FROM google_accounts ORDER BY added_at ASC, rowid ASC').all() as AccountRow[]);
+    ? (db.prepare('SELECT * FROM google_accounts WHERE owner_id = ? AND is_private = 0 ORDER BY added_at ASC, rowid ASC').all(ownerId) as AccountRow[])
+    : (db.prepare('SELECT * FROM google_accounts WHERE is_private = 0 ORDER BY added_at ASC, rowid ASC').all() as AccountRow[]);
   // Галочка «Использовать» — своя у каждого вошедшего пользователя.
   const mine = userAccounts(db);
   return mine ? rows.map((a) => ({ ...a, in_use: mine.has(a.id) ? 1 : 0 })) : rows;
@@ -152,4 +155,18 @@ export function updateTokens(
   db.prepare(
     'UPDATE google_accounts SET access_token = ?, expires_at = ? WHERE id = ?'
   ).run(patch.access_token, patch.expires_at, id);
+}
+
+/** Скрытые консоли — только для «Найти сайт» в скрытом режиме. */
+export function listPrivateAccounts(db: Db): AccountRow[] {
+  return db.prepare('SELECT * FROM google_accounts WHERE is_private = 1 ORDER BY added_at ASC, rowid ASC').all() as AccountRow[];
+}
+
+export function isPrivateAccount(db: Db, id: string): boolean {
+  return !!db.prepare('SELECT 1 FROM google_accounts WHERE id = ? AND is_private = 1').get(id);
+}
+
+/** Сделать консоль скрытой (true) или обычной (false). */
+export function setAccountPrivate(db: Db, id: string, on: boolean): void {
+  db.prepare('UPDATE google_accounts SET is_private = ? WHERE id = ?').run(on ? 1 : 0, id);
 }

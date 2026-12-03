@@ -1,11 +1,14 @@
 <script lang="ts">
   // «Найти сайт»: статистика одного сайта по домену — Google по всем консолям и
-  // счётчик на сайте. Находит и сайты, убранные из общих списков хаба.
+  // счётчик на сайте. Скрытые сайты — только в скрытом режиме (private-mode.ts).
   import PeriodNote from '$lib/components/PeriodNote.svelte';
+  import { enhance } from '$app/forms';
   import SortTh from '$lib/components/SortTh.svelte';
   import { TableSort } from '$lib/table-sort.svelte';
 
-  let { data } = $props();
+  let { data, form } = $props();
+  const hhmm = (ts: number) => new Date(ts).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
+  let googleForm = $state<HTMLFormElement | null>(null);
   let q = $state('');
   $effect.pre(() => {
     q = data.q;
@@ -44,8 +47,51 @@
     <div class="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2">
       <h1 class="text-base font-semibold">Найти сайт</h1>
       <PeriodNote start={data.period.startDate} end={data.period.endDate} />
-      <span class="text-xs text-ink-3">Статистика одного сайта по домену: Google по всем консолям и счётчик на сайте. Находит и сайты, убранные из общих списков.</span>
+      <span class="text-xs text-ink-3">Статистика одного сайта по домену: Google по всем консолям и счётчик на сайте.</span>
     </div>
+    {#if data.priv}
+      {@const pv = data.priv}
+      <div class="space-y-2 border-b border-line bg-sunk px-3 py-2 text-xs text-ink-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold text-ink">Скрытый режим открыт до {hhmm(pv.until)}</span>
+          <span class="text-ink-3">— в этом браузере видны скрытые сайты и консоли.</span>
+          <form method="POST" action="?/lock" use:enhance><button class="btn btn-sec btn-sm">Закрыть</button></form>
+        </div>
+        {#if form?.privError}<p class="text-bad">{form.privError}</p>{/if}
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold">Скрытые сайты:</span>
+          {#each pv.excluded as e (e.host)}
+            <span class="inline-flex items-center gap-1 rounded border border-line bg-pane px-1.5 py-0.5">
+              <a class="pii hover:text-acc hover:underline" href="/find?d={encodeURIComponent(e.host)}">{e.host}</a>
+              <form method="POST" action="?/show" use:enhance={({ cancel }) => { if (!confirm(`Вернуть ${e.host} во все разделы? Его снова увидит каждый, кто входит в панель.`)) cancel(); }}>
+                <input type="hidden" name="host" value={e.host} />
+                <button class="text-ink-3 hover:text-acc" title="Вернуть во все разделы">вернуть</button>
+              </form>
+            </span>
+          {:else}<span class="text-ink-3">нет</span>{/each}
+          <form method="POST" action="?/hide" use:enhance class="flex items-center gap-1">
+            <input class="input h-7 w-52 text-xs" name="host" aria-label="Скрыть сайт" autocomplete="off" />
+            <button class="btn btn-sec btn-sm">Скрыть сайт</button>
+          </form>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold">Скрытые консоли:</span>
+          {#each pv.accounts as a (a.id)}
+            <span class="inline-flex items-center gap-1 rounded border border-line bg-pane px-1.5 py-0.5">
+              <span class="pii">{a.label || a.email}</span>{#if a.status === 'revoked'}<span class="text-bad">доступ снят</span>{/if}
+              <form method="POST" action="?/makePublic" use:enhance={({ cancel }) => { if (!confirm(`Сделать консоль ${a.label || a.email} обычной? Её и её сайты увидит каждый, кто входит в панель.`)) cancel(); }}>
+                <input type="hidden" name="id" value={a.id} />
+                <button class="text-ink-3 hover:text-acc" title="Сделать обычной: в списке консолей и в отчётах">сделать обычной</button>
+              </form>
+            </span>
+          {:else}<span class="text-ink-3">нет</span>{/each}
+          <form method="POST" action="?/connect" use:enhance={() => async ({ result, update }) => { if (result.type === 'success') googleForm?.submit(); else await update(); }}>
+            <button class="btn btn-pri btn-sm" title="Войти в Google той почтой, где сайт: консоль подключится сразу скрытой">Подключить скрытую консоль</button>
+          </form>
+          <form bind:this={googleForm} method="POST" action="/?/connect" class="hidden"><input type="hidden" name="providerId" value="google" /></form>
+        </div>
+      </div>
+    {/if}
     <form method="GET" class="flex flex-wrap items-center gap-2 px-3 py-3">
       <input class="input h-8 w-80 text-sm" name="d" bind:value={q}  aria-label="Домен сайта" autocomplete="off" />
       <button class="btn btn-pri btn-sm">Показать</button>
@@ -59,7 +105,7 @@
       <div class="space-y-4 px-3 pb-4">
         <div class="flex flex-wrap items-center gap-2">
           <a class="pii text-lg font-semibold text-ink hover:text-acc hover:underline" href="https://{data.host}/" target="_blank" rel="noopener noreferrer">{data.host}</a>
-          {#if data.excluded}<span class="badge badge-muted" title="Сайта нет в общих разделах хаба (Dashboard, Сайты, Кнопки…) — его данные видны только здесь">убран из общих списков</span>{/if}
+          {#if data.hidden}<span class="badge badge-muted" title="Скрытый сайт: его нет ни в одном разделе, данные — только здесь в скрытом режиме">скрытый</span>{/if}
         </div>
 
         <div>

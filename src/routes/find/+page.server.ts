@@ -1,31 +1,46 @@
-import type { PageServerLoad } from './$types';
+import type { PageServerLoad, Actions } from './$types';
+import { fail } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { requireAdmin } from '$lib/server/guard';
 import { reportPeriod } from '$lib/server/report-period';
-import { listAccounts, isUsableAccount } from '$lib/server/accounts';
+import { listAccounts, listPrivateAccounts, isUsableAccount, setAccountPrivate, getAccount } from '$lib/server/accounts';
 import { listSitesForAccountAll, searchAnalyticsQuery } from '$lib/server/google';
 import { checkoutSourcesForRange, clicksForRange, timeForRange, visitStatsForRange } from '$lib/server/button-clicks';
-import { excludedHosts } from '$lib/server/excluded-hosts';
+import { excludedHosts, listExcludedHosts, excludeHost, includeHost } from '$lib/server/excluded-hosts';
+import { armPrivateConnect, lock, unlockedUntil } from '$lib/server/private-mode';
 import { hostKey } from '$lib/utils/fold-query';
 import { sourceOf } from '$lib/utils/traffic-source';
 
 // «Найти сайт» (просьба владелицы 03.12.2026): вписать домен и увидеть его
-// статистику — в том числе у сайта, убранного из общих списков
-// (excluded-hosts.ts, mit-hund-urlaub.de). Google — по всем консолям, без
-// фильтров шапки; счётчик — за тот же период, что «Кнопки» (с сегодняшним днём).
+// статистику. Google — по всем консолям, без фильтров шапки; счётчик — за тот
+// же период, что «Кнопки» (с сегодняшним днём). Скрытые сайты и консоли —
+// только в скрытом режиме (private-mode.ts): без него скрытый домен выглядит как
+// чужой — ни консолей, ни счётчика.
 
 const cleanDomain = (raw: string) => raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^sc-domain:/, '').split(/[/?#\s]/)[0].replace(/^www\./, '').replace(/\.$/, '');
 
-export const load: PageServerLoad = async ({ url, locals }) => {
+export const load: PageServerLoad = async ({ url, locals, cookies }) => {
   requireAdmin(locals);
   const q = url.searchParams.get('d') ?? '';
   const host = cleanDomain(q);
   const period = reportPeriod(db(), { includeToday: true });
-  if (!host) return { q, host: '', period, found: null };
-  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return { q, host, period, found: null, bad: true };
+  const until = unlockedUntil(db(), cookies);
+  // Скрытый режим: скрытые сайты и консоли, управление ими.
+  const priv = until
+    ? {
+        until,
+        excluded: listExcludedHosts(db()),
+        accounts: listPrivateAccounts(db()).map((a) => ({ id: a.id, email: a.email, label: a.label, status: a.status }))
+      }
+    : null;
+  if (!host) return { q, host: '', period, found: null, priv };
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return { q, host, period, found: null, bad: true, priv };
+  // Скрытый сайт без скрытого режима — как чужой домен: ни консолей, ни счётчика.
+  const hidden = excludedHosts(db()).has(host);
+  const shut = hidden && !until;
 
   // ── Google: все property этого домена во всех консолях ──
-  const accounts = listAccounts(db()).filter(isUsableAccount);
+  const accounts = shut ? [] : [...listAccounts(db()), ...(until ? listPrivateAccounts(db()) : [])].filter(isUsableAccount);
   const lists = await Promise.allSettled(accounts.map((a) => listSitesForAccountAll(db(), a)));
   const props: { siteUrl: string; accountId: string; account: string; permission: string; clicks: number | null; impressions: number | null; position: number | null; error: string | null }[] = [];
   const errors: string[] = [];
@@ -60,9 +75,10 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   props.sort((a, b) => Number(b.permission !== 'siteUnverifiedUser') - Number(a.permission !== 'siteUnverifiedUser') || (b.impressions ?? -1) - (a.impressions ?? -1));
 
   // ── Счётчик на сайте ──
-  const clicks = clicksForRange(db(), period.startDate, period.endDate).filter((r) => r.host === host);
-  const time = timeForRange(db(), period.startDate, period.endDate).filter((r) => r.host === host);
-  const visits = visitStatsForRange(db(), period.startDate, period.endDate).find((r) => r.host === host) ?? { visits: 0, bounces: 0 };
+  const mine = (r: { host: string }) => !shut && r.host === host;
+  const clicks = clicksForRange(db(), period.startDate, period.endDate).filter(mine);
+  const time = timeForRange(db(), period.startDate, period.endDate).filter(mine);
+  const visits = visitStatsForRange(db(), period.startDate, period.endDate).find(mine) ?? { visits: 0, bounces: 0 };
   const src = { google: 0, bing: 0, search: 0, ai: 0, direct: 0, other: 0 };
   const byPage = new Map<string, { page: string; views: number; seconds: number; buttons: number; checkouts: number }>();
   const pageRow = (p: string) => byPage.get(p) ?? (byPage.set(p, { page: p, views: 0, seconds: 0, buttons: 0, checkouts: 0 }), byPage.get(p)!);
@@ -96,13 +112,14 @@ export const load: PageServerLoad = async ({ url, locals }) => {
     seconds += t.seconds;
     pageRow(t.page).seconds += t.seconds;
   }
-  const checkoutSources = checkoutSourcesForRange(db(), period.startDate, period.endDate).filter((r) => r.host === host).sort((a, b) => b.n - a.n);
+  const checkoutSources = checkoutSourcesForRange(db(), period.startDate, period.endDate).filter(mine).sort((a, b) => b.n - a.n);
 
   return {
     q,
     host,
     period,
-    excluded: excludedHosts(db()).has(host),
+    priv,
+    hidden: hidden && !!until,
     found: {
       props,
       errors,
@@ -116,4 +133,42 @@ export const load: PageServerLoad = async ({ url, locals }) => {
       }
     }
   };
+};
+
+// Управление скрытыми сайтами и консолями — только в скрытом режиме.
+const needUnlock = (cookies: Parameters<typeof unlockedUntil>[1]) => !unlockedUntil(db(), cookies);
+
+export const actions: Actions = {
+  lock: ({ locals, cookies }) => {
+    requireAdmin(locals);
+    lock(cookies);
+    return { locked: true };
+  },
+  hide: async ({ locals, cookies, request }) => {
+    requireAdmin(locals);
+    if (needUnlock(cookies)) return fail(404, { privError: 'Not found' });
+    if (!excludeHost(db(), String((await request.formData()).get('host') ?? ''))) return fail(400, { privError: 'Не похоже на домен' });
+    return { hidden: true };
+  },
+  show: async ({ locals, cookies, request }) => {
+    requireAdmin(locals);
+    if (needUnlock(cookies)) return fail(404, { privError: 'Not found' });
+    includeHost(db(), String((await request.formData()).get('host') ?? ''));
+    return { shown: true };
+  },
+  // Следующая подключённая консоль сразу станет скрытой (страница сама
+  // отправляет форму подключения Google сразу после этого).
+  connect: ({ locals, cookies }) => {
+    requireAdmin(locals);
+    if (needUnlock(cookies)) return fail(404, { privError: 'Not found' });
+    armPrivateConnect(db());
+    return { armed: true };
+  },
+  makePublic: async ({ locals, cookies, request }) => {
+    requireAdmin(locals);
+    if (needUnlock(cookies)) return fail(404, { privError: 'Not found' });
+    const id = String((await request.formData()).get('id') ?? '');
+    if (getAccount(db(), id)) setAccountPrivate(db(), id, false);
+    return { madePublic: true };
+  }
 };
