@@ -1,5 +1,6 @@
 import type { Db } from './db';
 import { DISPLAY_TIME_ZONE, localToday } from './gsc-calendar';
+import { csvHeader, csvLine } from './csv';
 import { countedHosts, normHost } from './button-clicks';
 import { allowsSite, type ApiCaller } from './api-token';
 import { excludedHosts } from './excluded-hosts';
@@ -311,4 +312,39 @@ export function counterAnswer(db: Db, caller: ApiCaller, get: (k: string) => unk
   const host = counterHost(site);
   if (!host || !visible(host) || !countedHosts(db).has(host)) throw new CounterError(404, 'site not found');
   return { ...head, ...counterSite(db, host, range) };
+}
+
+/**
+ * Файл «Скачать CSV» на странице «Кнопки» (владелица 04.12.2026: «давай файл
+ * скачать» — для аудита FC-сайтов, без ключа API). Три раздела подряд, у
+ * каждого своя строка-заголовок, между ними пустая строка: сайты, страницы,
+ * нажатия. Имена колонок — как поля /api/v1/counter.
+ */
+export function counterCsv(db: Db, r: CounterRange, visible: (host: string) => boolean): string {
+  const sites = counterSites(db, r, visible);
+  const num = (n: number) => String(n);
+  let out = csvLine([`counter ${r.start} — ${r.end} (${DISPLAY_TIME_ZONE})`]);
+  out += '\n' + csvLine(['# sites']);
+  out += csvHeader(['site', 'visits', 'bounces', 'views', 'entries', 'google', 'bing', 'search', 'ai', 'social', 'site_referrals', 'direct', 'utm', 'seconds', 'buttons', 'checkouts', 'checkout_sources']);
+  for (const x of sites) {
+    const s = x.sources;
+    out += csvLine([
+      x.site, num(x.visits), num(x.bounces), num(x.views), num(x.entries),
+      num(s.google), num(s.bing), num(s.search), num(s.ai), num(s.social), num(s.site), num(s.direct), num(s.tag),
+      num(x.seconds), num(x.buttons), num(x.checkouts),
+      x.checkout_sources.map((c) => `${c.source}:${c.n}`).join('; ')
+    ]);
+  }
+  const details = sites.map((x) => counterSite(db, x.site, r));
+  out += '\n' + csvLine(['# pages']);
+  out += csvHeader(['site', 'page', 'views', 'entries', 'google', 'direct', 'seconds', 'buttons', 'checkouts']);
+  for (const d of details) {
+    for (const p of d.pages) out += csvLine([d.site, p.page, num(p.views), num(p.entries), num(p.google), num(p.direct), num(p.seconds), num(p.buttons), num(p.checkouts)]);
+  }
+  out += '\n' + csvLine(['# actions']);
+  out += csvHeader(['site', 'page', 'kind', 'label', 'target', 'n']);
+  for (const d of details) {
+    for (const a of d.actions) out += csvLine([d.site, a.page, a.kind, a.label, a.target, num(a.n)]);
+  }
+  return out;
 }

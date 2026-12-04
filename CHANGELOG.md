@@ -16,6 +16,11 @@ All notable changes to this project are documented here. Format loosely follows
   and day. Period is `days` or `start`/`end` (Berlin days); `counter_since`
   tells from which day data exists. Hidden sites are not returned; a scoped
   key sees only its own sites.
+- **"Скачать CSV" on the «Кнопки» page.** The unified counter for the header
+  period as one file, no API key needed: per-site totals (visits, bounces,
+  views, entries by source, time, clicks, checkouts and their sources), pages
+  and all clicks. Hidden sites are left out; with a group selected in the
+  header, only its sites.
 - **Consoles from the owner's consoles repository.** A console from that
   repository's `data.json` is connected without the "Connect" button: it has
   its own Google OAuth client and the panel refreshes its token with it. The

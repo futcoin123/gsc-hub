@@ -11,7 +11,7 @@ import type { ApiCaller } from '../src/lib/server/api-token';
 
 let testDb: Db;
 vi.mock('../src/lib/server/db', async (original) => ({ ...(await original<typeof import('../src/lib/server/db')>()), db: () => testDb }));
-import { CounterError, counterAnswer, counterHost, counterRange } from '../src/lib/server/counter-api';
+import { CounterError, counterAnswer, counterCsv, counterHost, counterRange } from '../src/lib/server/counter-api';
 import { handleRpc, TOOLS } from '../src/lib/server/mcp';
 
 const ALL: ApiCaller = { kind: 'env', keyId: null, sites: [] };
@@ -176,5 +176,23 @@ describe('MCP site_counter', () => {
     expect(res.result.isError).toBeFalsy();
     const body = JSON.parse(res.result.content[0].text) as { sites: { site: string; checkouts: number }[] };
     expect(body.sites).toEqual([expect.objectContaining({ site: 'futcoin.it', checkouts: 2 })]);
+  });
+});
+
+describe('файл CSV для «Кнопок»', () => {
+  it('три раздела: сайты, страницы, нажатия; скрытый сайт не попадает', () => {
+    const csv = counterCsv(testDb, { start: '2026-11-01', end: '2026-11-30' }, (h) => h !== 'hidden.example');
+    const parts = csv.split('\n\n');
+    expect(parts[0]).toContain('2026-11-01');
+    expect(parts[1].split('\n').slice(0, 3)).toEqual([
+      '# sites',
+      'site,visits,bounces,views,entries,google,bing,search,ai,social,site_referrals,direct,utm,seconds,buttons,checkouts,checkout_sources',
+      'futcoin.it,4,1,5,4,3,0,0,0,0,0,1,0,90,1,2,Google:1; Прямой заход:1'
+    ]);
+    expect(parts[2]).toContain('futcoin.it,/,4,4,3,1,90,1,1');
+    expect(parts[2]).toContain('futcoin.it,/comprare-crediti-fc-27/,1,0,0,0,0,0,1');
+    expect(parts[3]).toContain('futcoin.it,/,submit,/pagamento/,cassa,1');
+    expect(parts[3]).toContain('futcoin.it,/,button,Ordina,#ordine,1');
+    expect(csv).not.toContain('hidden.example');
   });
 });
