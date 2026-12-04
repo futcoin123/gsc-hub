@@ -9,7 +9,8 @@ import { keyMapPublicInfo } from '../src/lib/server/key-map';
 import { importConsoles } from '../src/lib/server/console-import';
 import { listAccounts, upsertAccount, getAccount } from '../src/lib/server/accounts';
 import { refreshIfNeeded, listSitesForAccount } from '../src/lib/server/google';
-import { assignedHosts } from '../src/lib/server/console-import';
+import { assignedHosts, removeOldConsoles } from '../src/lib/server/console-import';
+import { listPrivateAccounts, setAccountPrivate } from '../src/lib/server/accounts';
 import { setUserAccounts, userAccounts } from '../src/lib/server/user-selection';
 import { encryptConsoles, pickConsoles } from '../scripts/consoles.mjs';
 
@@ -80,5 +81,36 @@ describe('консоли из репозитория', () => {
     const sites = async (id: string) => (await listSitesForAccount(db, getAccount(db, id)!)).map((s) => s.siteUrl).sort();
     expect(await sites('old-btn')).toEqual(['sc-domain:other-old.com']);
     expect(await sites('imp:console1@example.com')).toEqual(['sc-domain:fccoins.de', 'sc-domain:fccoins.nl']);
+  });
+
+  it('старые консоли: удаляется только та, чьи сайты все уже в консолях репозитория; сайты не пропадают', async () => {
+    upsertAccount(db, { id: 'old-dup', email: 'dup@example.com', access_token: 'a', refresh_token: 'r', expires_at: 1, scope: 'w' });
+    upsertAccount(db, { id: 'old-own', email: 'own@example.com', access_token: 'a', refresh_token: 'r', expires_at: 1, scope: 'w' });
+    upsertAccount(db, { id: 'old-err', email: 'err@example.com', access_token: 'a', refresh_token: 'r', expires_at: 1, scope: 'w' });
+    upsertAccount(db, { id: 'hidden-1', email: 'hid@example.com', access_token: 'a', refresh_token: 'r', expires_at: 1, scope: 'w' });
+    setAccountPrivate(db, 'hidden-1', true);
+    const lists: Record<string, string[]> = {
+      'old-dup': ['sc-domain:fccoins.de', 'https://www.fccoins.nl/'],
+      'old-own': ['sc-domain:fccoins.de', 'sc-domain:only-here.com']
+    };
+    const lister = async (_db: Db, acc: { id: string }) => {
+      if (acc.id === 'old-err') throw new Error('401');
+      return (lists[acc.id] ?? []).map((siteUrl) => ({ siteUrl, permissionLevel: 'siteOwner' }));
+    };
+    // Консолей из репозитория ещё нет — ничего не трогаем.
+    expect((await removeOldConsoles(db, lister)).removed).toEqual([]);
+    importConsoles(db, encryptConsoles([{ ...C, domains: ['fccoins.de', 'fccoins.nl'] }], keyMapPublicInfo(db).publicKey));
+    const r = await removeOldConsoles(db, lister);
+    expect(r.removed).toEqual(['dup@example.com']);
+    expect(r.kept).toEqual([{ email: 'own@example.com', own: ['only-here.com'] }, { email: 'err@example.com', own: ['(Google не ответил)'] }]);
+    expect(listAccounts(db).map((a) => a.id).sort()).toEqual(['imp:console1@example.com', 'old-err', 'old-own']);
+    expect(listPrivateAccounts(db).map((a) => a.id)).toEqual(['hidden-1']);
+    // Google не ответил — проверка повторится при следующем запуске.
+    lists['old-err'] = ['sc-domain:fccoins.nl'];
+    const again = async (d: Db, acc: { id: string }) => (lists[acc.id] ?? []).map((siteUrl) => ({ siteUrl, permissionLevel: 'siteOwner' }));
+    expect((await removeOldConsoles(db, again)).removed).toEqual(['err@example.com']);
+    // После полной проверки — больше не запускается.
+    upsertAccount(db, { id: 'new-btn', email: 'new@example.com', access_token: 'a', refresh_token: 'r', expires_at: 1, scope: 'w' });
+    expect((await removeOldConsoles(db, again)).removed).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ import bundled from '$lib/consoles.enc.json';
 import { decryptKeyMap, type EncryptedMap } from './key-map';
 import { getConfigValue, setConfigValue } from './config';
 import { gscCacheInvalidate } from './gsc-cache';
+import type { AccountRow } from './accounts';
 
 export interface ImportedConsole {
   email: string;
@@ -97,6 +98,49 @@ export function importConsoles(db: Db, enc: EncryptedMap, now: number = Date.now
   })();
   for (const id of ids) gscCacheInvalidate(`sites:${id}`);
   return ids.length;
+}
+
+/**
+ * Старые консоли — подключённые кнопкой «Connect», без своего клиента — удалить
+ * (владелица 04.12.2026: «старые консоли можешь удалить, только сайты не
+ * удаляй»). Удаляется только консоль, все сайты которой уже есть в консолях из
+ * репозитория: ни один сайт из панели не пропадает. Консоль хоть с одним своим
+ * сайтом (в том числе скрытым) остаётся; не ответил Google — остаётся до
+ * следующего запуска. Скрытые консоли не трогаем. Покупки, группы и счётчик к
+ * консолям не привязаны. После полной проверки больше не запускается: новая
+ * консоль, подключённая кнопкой потом, остаётся.
+ */
+export async function removeOldConsoles(
+  db: Db,
+  listSites: (db: Db, acc: AccountRow) => Promise<{ siteUrl: string; permissionLevel: string }[]>
+): Promise<{ removed: string[]; kept: { email: string; own: string[] }[] }> {
+  const out = { removed: [] as string[], kept: [] as { email: string; own: string[] }[] };
+  if (getConfigValue(db, 'OLD_CONSOLES_REMOVED')) return out;
+  const repo = (db.prepare('SELECT COUNT(*) AS n FROM google_accounts WHERE client_id IS NOT NULL').get() as { n: number }).n;
+  if (!repo) return out;
+  const assigned = assignedHosts(db);
+  const old = db.prepare('SELECT * FROM google_accounts WHERE client_id IS NULL AND is_private = 0').all() as AccountRow[];
+  let unsure = false;
+  for (const acc of old) {
+    let sites: { siteUrl: string; permissionLevel: string }[];
+    try {
+      sites = await listSites(db, acc);
+    } catch {
+      unsure = true;
+      out.kept.push({ email: acc.email, own: ['(Google не ответил)'] });
+      continue;
+    }
+    const own = [...new Set(sites.filter((x) => x.permissionLevel !== 'siteUnverifiedUser').map((x) => bare(x.siteUrl)))].filter((h) => !assigned.has(h));
+    if (own.length) {
+      out.kept.push({ email: acc.email, own });
+      continue;
+    }
+    db.prepare('DELETE FROM google_accounts WHERE id = ?').run(acc.id);
+    gscCacheInvalidate(`sites:${acc.id}`);
+    out.removed.push(acc.email);
+  }
+  if (!unsure) setConfigValue(db, 'OLD_CONSOLES_REMOVED', String(Date.now()));
+  return out;
 }
 
 const synced = new WeakSet<Db>();

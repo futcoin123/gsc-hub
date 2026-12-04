@@ -18,7 +18,11 @@ All notable changes to this project are documented here. Format loosely follows
   place) and ticked in "Консоли"; its sites come from Google. All 14 consoles
   of the repository are connected — 58 sites. A repository site is taken
   only from its own console: a copy of the same domain in an older console
-  (connected with the button) is not shown — no duplicates, nothing deleted.
+  (connected with the button) is not shown. An old console (connected with
+  the button) is removed on start only when all its sites are already in the
+  repository consoles, so no site disappears (owner, 04.12.2026: "remove the
+  old consoles, just keep the sites"); a console with a site of its own stays,
+  and hidden consoles stay too.
 - **"Найти сайт" (find a site)** in the menu: type a domain to see one
   site's numbers for the header period — Google across all consoles (clicks,
   impressions, CTR, position, a link to the full site page) and the site's

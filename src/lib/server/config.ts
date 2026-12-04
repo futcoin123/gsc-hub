@@ -19,6 +19,7 @@ export type ConfigKey =
   | 'TEAM_LINK_TOKEN'
   | 'PRIVATE_CONNECT_UNTIL'
   | 'CONSOLES_HASH'
+  | 'OLD_CONSOLES_REMOVED'
   | 'UPTIME_INTERVAL_H';
 
 function envVal(key: ConfigKey): string | undefined {
