@@ -23,11 +23,12 @@ import { listHiddenSites } from './hidden';
 import { dropFilteredQueries, filterPatterns } from './filters';
 import { listSiteEvents, listSiteEventsForSite, donorOf } from './site-events';
 import { allowsSite, scopeRows, type ApiCaller } from './api-token';
+import { CounterError, counterAnswer } from './counter-api';
 
 // MCP-сервер хаба: JSON-RPC 2.0 поверх одной HTTP-ручки, без состояния между
-// запросами. Инструменты **только читают** статистику Search Console: ни
-// склеек, ни покупок, ни записи — ключ, отданный агенту, не может ничего
-// изменить и не видит сайтов вне своей области.
+// запросами. Инструменты **только читают** статистику Search Console и
+// единого счётчика сайтов: ни склеек, ни покупок, ни записи — ключ, отданный
+// агенту, не может ничего изменить и не видит сайтов вне своей области.
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
@@ -269,6 +270,29 @@ export const TOOLS: McpTool[] = [
       }
       return { events: scopeRows(caller, listSiteEvents(db()), (e) => e.siteHost).map(withDonor) };
     }
+  },
+  {
+    name: 'site_counter',
+    description:
+      'Единый счётчик на сайтах (не Search Console): просмотры, входы по источникам (Google, прямые и др.), визиты, отказы, время, нажатия и переходы к оплате. ' +
+      'Без site — итоги по всем сайтам ключа; с site — один сайт по страницам, действиям, источникам и дням. Дни по Берлину; данные с перехода на единый счётчик (counter_since).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        site: { type: 'string', description: 'Домен сайта: example.com (можно sc-domain:example.com или https://example.com/)' },
+        days: DAYS,
+        start: { type: 'string', description: 'Начало периода ГГГГ-ММ-ДД (вместо days)' },
+        end: { type: 'string', description: 'Конец периода ГГГГ-ММ-ДД, включительно (по умолчанию сегодня)' }
+      }
+    },
+    async run(args, caller) {
+      try {
+        return counterAnswer(db(), caller, (k) => args[k]);
+      } catch (e) {
+        if (e instanceof CounterError && e.status === 404) throw new Error(`сайт ${str(args, 'site')} недоступен этому ключу или счётчик с него ничего не присылал`);
+        throw e;
+      }
+    }
   }
 ];
 
@@ -356,7 +380,7 @@ export async function handleRpc(
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: { name: MCP_SERVER_NAME, version },
         instructions:
-          'Данные Google Search Console из gsc-hub. Инструменты только читают; ' +
+          'Данные Google Search Console и единого счётчика сайтов из gsc-hub. Инструменты только читают; ' +
           'ключ видит лишь свои сайты. Скилы доступны как промпты этого же сервера.'
       });
     }

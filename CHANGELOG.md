@@ -8,6 +8,14 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **On-site counter in the API.** `GET /api/v1/counter` and the MCP tool
+  `site_counter` return the unified counter by API key: for every site of the
+  key — page views, entries by source (Google, Bing, direct and others),
+  visits, bounces, time, clicks, checkouts and where the visitors who reached
+  checkout came from; for one site (`site`) — also by page, action, source
+  and day. Period is `days` or `start`/`end` (Berlin days); `counter_since`
+  tells from which day data exists. Hidden sites are not returned; a scoped
+  key sees only its own sites.
 - **Consoles from the owner's consoles repository.** A console from that
   repository's `data.json` is connected without the "Connect" button: it has
   its own Google OAuth client and the panel refreshes its token with it. The

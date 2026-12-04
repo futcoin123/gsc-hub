@@ -89,7 +89,7 @@ The same lenses across every non-hidden site at once, computed from a single que
 
 ### Machine API (`/api`)
 - Create API keys on `/api`. A key is shown once; only its sha256 is stored. Each key can be limited to a list of sites - everything else is invisible to it (`404`, not `403`).
-- `GET /api/v1/sites`, `/queries`, `/query-pages`, `/properties`, `/countries`, `/site-countries` give a script or a SERP monitor the same numbers the UI shows. `POST /api/v1/site-events` records a domain merge.
+- `GET /api/v1/sites`, `/queries`, `/query-pages`, `/properties`, `/countries`, `/site-countries` give a script or a SERP monitor the same numbers the UI shows; `/counter` gives the unified on-site counter (views by source, visits, bounces, time, clicks and checkouts by page and day). `POST /api/v1/site-events` records a domain merge.
 - Agent-facing documentation is served at `/api/v1/doc.md` (with a key).
 
 ### MCP server & agent skills

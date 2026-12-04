@@ -1,0 +1,314 @@
+import type { Db } from './db';
+import { DISPLAY_TIME_ZONE, localToday } from './gsc-calendar';
+import { countedHosts, normHost } from './button-clicks';
+import { allowsSite, type ApiCaller } from './api-token';
+import { excludedHosts } from './excluded-hosts';
+import { sourceOf, type SourceGroup } from '$lib/utils/traffic-source';
+
+// Единый счётчик сайтов для /api/v1/counter и MCP (владелица 04.12.2026:
+// «добавь ручку счётчика» — для аудита FC-сайтов). Только чтение того, что
+// панель уже показывает в «Кнопках» и «Найти сайт»: просмотры с источниками,
+// визиты и отказы, время, нажатия, переходы к оплате и их источники.
+// Свои визиты и роботов панель отсеивает ещё при приёме (own-visitors.ts),
+// здесь их уже нет. Дни — по Берлину, как у счётчика.
+
+export const COUNTER_MAX_DAYS = 480;
+
+export interface CounterRange {
+  start: string;
+  end: string;
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+const realDay = (s: string) => DAY_RE.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * Период из параметров: `start` и `end` (ГГГГ-ММ-ДД, оба включительно) или
+ * `days` — последние N дней по Берлину вместе с сегодняшним (по умолчанию 28,
+ * как «Кнопки»). Ошибка — текст для ответа 400.
+ */
+export function counterRange(get: (k: string) => unknown, today: string = localToday()): CounterRange {
+  const s = String(get('start') ?? '').trim();
+  const e = String(get('end') ?? '').trim();
+  if (s || e) {
+    const start = s || e;
+    const end = e || today;
+    if (!realDay(start) || !realDay(end)) throw new Error('start и end — даты ГГГГ-ММ-ДД');
+    if (start > end) throw new Error('start позже end');
+    if ((Date.parse(end) - Date.parse(start)) / DAY_MS + 1 > COUNTER_MAX_DAYS) throw new Error(`период не больше ${COUNTER_MAX_DAYS} дней`);
+    return { start, end };
+  }
+  const raw = get('days');
+  const n = Math.floor(Number(raw === undefined || raw === null || raw === '' ? 28 : raw));
+  if (!Number.isFinite(n) || n < 1 || n > COUNTER_MAX_DAYS) throw new Error(`days должен быть 1..${COUNTER_MAX_DAYS}`);
+  return { start: shift(today, -(n - 1)), end: today };
+}
+
+/** Входы по группам источника: google и bing отдельно от прочих поисковиков. */
+export interface SourceSplit {
+  google: number;
+  bing: number;
+  search: number;
+  ai: number;
+  social: number;
+  site: number;
+  direct: number;
+  tag: number;
+}
+
+const emptySplit = (): SourceSplit => ({ google: 0, bing: 0, search: 0, ai: 0, social: 0, site: 0, direct: 0, tag: 0 });
+
+function splitKey(target: string): keyof SourceSplit | null {
+  const s = sourceOf(target);
+  if (!s) return null;
+  if (s.key === 'Google') return 'google';
+  if (s.key === 'Bing') return 'bing';
+  return s.group;
+}
+
+export interface CounterTotals {
+  /** Все просмотры страниц, вместе с переходами внутри сайта. */
+  views: number;
+  /** Входы на сайт: просмотры с внешним источником или прямые. */
+  entries: number;
+  sources: SourceSplit;
+  visits: number;
+  bounces: number;
+  seconds: number;
+  /** Нажатия кнопок и внешних ссылок (без перехода к оплате). */
+  buttons: number;
+  /** Переходы к оплате (302 на кассу, после просмотра и не чаще раза в 30 минут). */
+  checkouts: number;
+}
+
+export interface CounterSiteRow extends CounterTotals {
+  site: string;
+  checkout_sources: { source: string; group: SourceGroup | 'unknown'; n: number }[];
+  last_day: string | null;
+}
+
+export interface CounterPageRow {
+  page: string;
+  views: number;
+  entries: number;
+  google: number;
+  direct: number;
+  seconds: number;
+  buttons: number;
+  checkouts: number;
+}
+
+export interface CounterDayRow {
+  day: string;
+  views: number;
+  entries: number;
+  google: number;
+  direct: number;
+  buttons: number;
+  checkouts: number;
+}
+
+export interface CounterSiteDetail extends CounterSiteRow {
+  pages: CounterPageRow[];
+  actions: { kind: string; label: string; target: string; page: string; n: number }[];
+  entry_sources: { source: string; group: SourceGroup; n: number }[];
+  days: CounterDayRow[];
+}
+
+const emptyTotals = (): CounterTotals => ({ views: 0, entries: 0, sources: emptySplit(), visits: 0, bounces: 0, seconds: 0, buttons: 0, checkouts: 0 });
+
+/** Источник перехода к оплате (вход того же посетителя) → подпись и группа. */
+function checkoutSources(rows: { source: string; n: number }[]): CounterSiteRow['checkout_sources'] {
+  const by = new Map<string, CounterSiteRow['checkout_sources'][number]>();
+  for (const r of rows) {
+    const s = r.source && r.source !== '(unknown)' ? sourceOf(r.source) : null;
+    const label = s?.label ?? '(unknown)';
+    const cur = by.get(label) ?? { source: label, group: s?.group ?? 'unknown', n: 0 };
+    cur.n += r.n;
+    by.set(label, cur);
+  }
+  return [...by.values()].sort((a, b) => b.n - a.n || a.source.localeCompare(b.source));
+}
+
+/** Сайты, от которых счётчик что-то прислал за период. */
+function hostsInRange(db: Db, r: CounterRange): string[] {
+  const rows = db
+    .prepare(
+      `SELECT host FROM button_clicks WHERE day >= ? AND day <= ?
+       UNION SELECT host FROM page_time WHERE day >= ? AND day <= ?
+       UNION SELECT host FROM visit_stats WHERE day >= ? AND day <= ?`
+    )
+    .all(r.start, r.end, r.start, r.end, r.start, r.end) as { host: string }[];
+  return rows.map((x) => x.host);
+}
+
+/** Первый день, с которого у панели есть данные счётчика (после перехода на единый счётчик). */
+export function counterSince(db: Db): string | null {
+  const r = db.prepare('SELECT MIN(day) AS day FROM button_clicks').get() as { day: string | null };
+  return r.day;
+}
+
+/**
+ * Итоги по всем сайтам счётчика за период. `visible` решает, какие сайты
+ * отдавать (область ключа, скрытые сайты).
+ */
+export function counterSites(db: Db, r: CounterRange, visible: (host: string) => boolean): CounterSiteRow[] {
+  const sites = new Map<string, CounterSiteRow>();
+  const row = (host: string) => {
+    let cur = sites.get(host);
+    if (!cur) sites.set(host, (cur = { site: host, ...emptyTotals(), checkout_sources: [], last_day: null }));
+    return cur;
+  };
+  for (const h of hostsInRange(db, r)) if (visible(h)) row(h);
+
+  const clicks = db
+    .prepare(
+      `SELECT host, kind, target, SUM(n) AS n, MAX(day) AS last FROM button_clicks
+       WHERE day >= ? AND day <= ? GROUP BY host, kind, target`
+    )
+    .all(r.start, r.end) as { host: string; kind: string; target: string; n: number; last: string }[];
+  for (const c of clicks) {
+    const s = sites.get(c.host);
+    if (!s) continue;
+    if (!s.last_day || c.last > s.last_day) s.last_day = c.last;
+    if (c.kind === 'view') {
+      s.views += c.n;
+      const k = splitKey(c.target);
+      if (k) {
+        s.entries += c.n;
+        s.sources[k] += c.n;
+      }
+    } else if (c.kind === 'submit') s.checkouts += c.n;
+    else if (c.kind === 'button' || c.kind === 'out') s.buttons += c.n;
+  }
+  const time = db.prepare('SELECT host, SUM(seconds) AS s FROM page_time WHERE day >= ? AND day <= ? GROUP BY host').all(r.start, r.end) as { host: string; s: number }[];
+  for (const t of time) {
+    const s = sites.get(t.host);
+    if (s) s.seconds += t.s;
+  }
+  const visits = db
+    .prepare('SELECT host, SUM(visits) AS v, SUM(bounces) AS b FROM visit_stats WHERE day >= ? AND day <= ? GROUP BY host')
+    .all(r.start, r.end) as { host: string; v: number; b: number }[];
+  for (const v of visits) {
+    const s = sites.get(v.host);
+    if (s) {
+      s.visits += v.v;
+      s.bounces += v.b;
+    }
+  }
+  const cs = db
+    .prepare('SELECT host, source, SUM(n) AS n FROM checkout_sources WHERE day >= ? AND day <= ? GROUP BY host, source')
+    .all(r.start, r.end) as { host: string; source: string; n: number }[];
+  const csBy = new Map<string, { source: string; n: number }[]>();
+  for (const c of cs) if (sites.has(c.host)) (csBy.get(c.host) ?? csBy.set(c.host, []).get(c.host)!).push(c);
+  for (const [h, list] of csBy) sites.get(h)!.checkout_sources = checkoutSources(list);
+
+  return [...sites.values()].sort((a, b) => b.checkouts - a.checkouts || b.entries - a.entries || b.views - a.views || a.site.localeCompare(b.site));
+}
+
+/** Один сайт: итоги, страницы, действия, источники входов и разбивка по дням. */
+export function counterSite(db: Db, rawHost: string, r: CounterRange): CounterSiteDetail {
+  const host = normHost(rawHost);
+  const base = counterSites(db, r, (h) => h === host)[0] ?? { site: host, ...emptyTotals(), checkout_sources: [], last_day: null };
+
+  const pages = new Map<string, CounterPageRow>();
+  const page = (p: string) => {
+    let cur = pages.get(p);
+    if (!cur) pages.set(p, (cur = { page: p, views: 0, entries: 0, google: 0, direct: 0, seconds: 0, buttons: 0, checkouts: 0 }));
+    return cur;
+  };
+  const days = new Map<string, CounterDayRow>();
+  const dayRow = (d: string) => {
+    let cur = days.get(d);
+    if (!cur) days.set(d, (cur = { day: d, views: 0, entries: 0, google: 0, direct: 0, buttons: 0, checkouts: 0 }));
+    return cur;
+  };
+  const entry = new Map<string, { source: string; group: SourceGroup; n: number }>();
+  const actions = new Map<string, CounterSiteDetail['actions'][number]>();
+
+  const rows = db
+    .prepare(
+      `SELECT day, page, kind, label, target, SUM(n) AS n FROM button_clicks
+       WHERE host = ? AND day >= ? AND day <= ? GROUP BY day, page, kind, label, target`
+    )
+    .all(host, r.start, r.end) as { day: string; page: string; kind: string; label: string; target: string; n: number }[];
+  for (const c of rows) {
+    const p = page(c.page);
+    const d = dayRow(c.day);
+    if (c.kind === 'view') {
+      p.views += c.n;
+      d.views += c.n;
+      const s = sourceOf(c.target);
+      if (!s) continue;
+      p.entries += c.n;
+      d.entries += c.n;
+      if (s.key === 'Google') {
+        p.google += c.n;
+        d.google += c.n;
+      } else if (s.group === 'direct') {
+        p.direct += c.n;
+        d.direct += c.n;
+      }
+      const e = entry.get(s.label) ?? { source: s.label, group: s.group, n: 0 };
+      e.n += c.n;
+      entry.set(s.label, e);
+      continue;
+    }
+    if (c.kind === 'submit') {
+      p.checkouts += c.n;
+      d.checkouts += c.n;
+    } else if (c.kind === 'button' || c.kind === 'out') {
+      p.buttons += c.n;
+      d.buttons += c.n;
+    }
+    const k = `${c.kind}\n${c.label}\n${c.target}\n${c.page}`;
+    const a = actions.get(k) ?? { kind: c.kind, label: c.label, target: c.target, page: c.page, n: 0 };
+    a.n += c.n;
+    actions.set(k, a);
+  }
+  const time = db
+    .prepare('SELECT page, SUM(seconds) AS s FROM page_time WHERE host = ? AND day >= ? AND day <= ? GROUP BY page')
+    .all(host, r.start, r.end) as { page: string; s: number }[];
+  for (const t of time) page(t.page).seconds += t.s;
+
+  return {
+    ...base,
+    pages: [...pages.values()].sort((a, b) => b.checkouts - a.checkouts || b.entries - a.entries || b.views - a.views),
+    actions: [...actions.values()].sort((a, b) => Number(b.kind === 'submit') - Number(a.kind === 'submit') || b.n - a.n).slice(0, 500),
+    entry_sources: [...entry.values()].sort((a, b) => b.n - a.n || a.source.localeCompare(b.source)),
+    days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day))
+  };
+}
+
+/** Ошибка ответа: 400 — параметры, 404 — сайта нет для этого ключа. */
+export class CounterError extends Error {
+  constructor(readonly status: 400 | 404, message: string) {
+    super(message);
+  }
+}
+
+/** Домен из любого написания: example.com, sc-domain:example.com, https://www.example.com/x. */
+export const counterHost = (raw: string) => normHost(raw.trim().replace(/^sc-domain:/i, '').replace(/^https?:\/\//i, '').split(/[/?#:]/)[0]);
+
+/**
+ * Ответ ручки и инструмента MCP. Скрытые в панели сайты не отдаются, как и в
+ * /api/v1/sites; чужой, скрытый и незнакомый счётчику сайт — одинаковый 404.
+ */
+export function counterAnswer(db: Db, caller: ApiCaller, get: (k: string) => unknown, today?: string) {
+  let range: CounterRange;
+  try {
+    range = counterRange(get, today);
+  } catch (e) {
+    throw new CounterError(400, (e as Error).message);
+  }
+  const hidden = excludedHosts(db);
+  const visible = (h: string) => !hidden.has(h) && allowsSite(caller, h);
+  const head = { period_start: range.start, period_end: range.end, time_zone: DISPLAY_TIME_ZONE, counter_since: counterSince(db) };
+  const site = String(get('site') ?? '').trim();
+  if (!site) return { ...head, sites: counterSites(db, range, visible) };
+  const host = counterHost(site);
+  if (!host || !visible(host) || !countedHosts(db).has(host)) throw new CounterError(404, 'site not found');
+  return { ...head, ...counterSite(db, host, range) };
+}
