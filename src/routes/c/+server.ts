@@ -145,8 +145,8 @@ export const POST: RequestHandler = async ({ request }) => {
     if (parsed.click.kind === 'view') rememberEntry(ip, host, parsed.click.target);
     else if (parsed.click.kind === 'submit') {
       const source = entrySource(ip, host);
-      recordCheckoutSource(db(), host, source, day);
-      ledger(db(), ip, { what: 'checkout', day, host, label: source || '(unknown)' });
+      recordCheckoutSource(db(), host, source, day, parsed.click.page);
+      ledger(db(), ip, { what: 'checkout', day, host, page: parsed.click.page, label: source || '(unknown)' });
     }
   } catch {
     /* счётчик не должен ломать сайт */

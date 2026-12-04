@@ -307,6 +307,17 @@ CREATE TABLE IF NOT EXISTS checkout_sources (
   n      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, host, source)
 );
+-- Те же переходы к оплате с адресом страницы, где нажали (с 04.12.2026: до
+-- этого источник хранился только по сайту целиком). Для «какие страницы
+-- приводят к оплате из Google / ChatGPT».
+CREATE TABLE IF NOT EXISTS checkout_pages (
+  day    TEXT NOT NULL,
+  host   TEXT NOT NULL,
+  page   TEXT NOT NULL,
+  source TEXT NOT NULL,
+  n      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, host, page, source)
+);
 
 -- Язык страницы (атрибут lang у <html>) для колонок «Язык» и «Гео»:
 -- по главной сайта или его языковой папке; проверяется раз в неделю.

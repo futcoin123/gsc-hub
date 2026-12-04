@@ -242,11 +242,17 @@ export function resetVisits(): void {
   lastSweep = 0;
 }
 
-export function recordCheckoutSource(db: Db, host: string, source: string, day: string = localToday()): void {
+/** Переход к оплате по источнику входа; с `page` — ещё и по странице, где нажали. */
+export function recordCheckoutSource(db: Db, host: string, source: string, day: string = localToday(), page?: string): void {
   db.prepare(
     `INSERT INTO checkout_sources (day, host, source, n) VALUES (?, ?, ?, 1)
      ON CONFLICT(day, host, source) DO UPDATE SET n = n + 1`
   ).run(day, host, source || '(unknown)');
+  if (page === undefined) return;
+  db.prepare(
+    `INSERT INTO checkout_pages (day, host, page, source, n) VALUES (?, ?, ?, ?, 1)
+     ON CONFLICT(day, host, page, source) DO UPDATE SET n = n + 1`
+  ).run(day, host, page, source || '(unknown)');
 }
 
 export function checkoutSourcesForRange(db: Db, startDate: string, endDate: string): { host: string; source: string; n: number }[] {

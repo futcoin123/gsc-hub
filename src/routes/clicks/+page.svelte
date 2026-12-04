@@ -326,7 +326,7 @@
       {/if}
       {#if data.bingState === 'loading'}<span class="text-xs text-ink-3">· Bing загружается</span>{:else if data.bingLatest && data.period.endDate > data.bingLatest}<span class="text-xs text-ink-3" title="Bing выкладывает данные с опозданием на 1–3 дня">· Bing — данные по {fmtDay(data.bingLatest)}</span>{/if}
       <label class="ml-auto flex items-center gap-1 text-xs text-ink-2"><input type="checkbox" bind:checked={withLinks} /> показывать и обычные ссылки</label>
-      <a class="rounded border border-line px-2 py-0.5 text-xs text-ink-2 hover:bg-sunk hover:text-ink" href="/clicks/csv" download title="Счётчик за этот период одним файлом: итоги по сайтам, страницы и нажатия (скрытые сайты не попадают; если в шапке выбрана группа — только её сайты)">Скачать CSV</a>
+      <a class="rounded border border-line px-2 py-0.5 text-xs text-ink-2 hover:bg-sunk hover:text-ink" href="/clicks/csv" download title="Счётчик за этот период одним файлом: итоги по сайтам, страницы, дни и нажатия, с входами из ИИ и источниками переходов к оплате (скрытые сайты не попадают; если в шапке выбрана группа — только её сайты)">Скачать CSV</a>
     </div>
 
     {#if allSourcesTotal}

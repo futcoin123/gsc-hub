@@ -86,7 +86,9 @@ GET {{BASE}}/api/v1/skills/<имя>    # сам SKILL.md
 те же цифры, что в разделах «Кнопки» и «Найти сайт». Свои визиты (команда
 панели) и роботы отсеяны ещё при приёме. Дни — по Берлину (`time_zone`).
 `counter_since` — первый день, с которого у панели есть данные счётчика:
-раньше него данных нет ни у одного сайта.
+раньше него данных нет ни у одного сайта. `checkout_pages_since` — с какого дня
+переходы к оплате записаны и по странице вместе с источником входа (раньше
+источник хранился только по сайту целиком).
 
 Параметры:
 
@@ -108,6 +110,7 @@ GET {{BASE}}/api/v1/skills/<имя>    # сам SKILL.md
 | `seconds` | время на страницах, сумма секунд |
 | `buttons` | нажатия кнопок и внешних ссылок, кроме перехода к оплате |
 | `checkouts` | переходы к оплате: переход на кассу после просмотра, не чаще раза в 30 минут от одного посетителя |
+| `checkouts_google`, `checkouts_ai`, `checkouts_direct` | переходы к оплате тех, кто пришёл из Google, из ИИ-помощников, прямым заходом |
 | `checkout_sources` | откуда пришли те, кто перешёл к оплате: `[{source, group, n}]` |
 | `last_day` | последний день периода, когда сайт что-то прислал |
 
@@ -115,10 +118,10 @@ GET {{BASE}}/api/v1/skills/<имя>    # сам SKILL.md
 
 | поле | что это |
 |---|---|
-| `pages` | по страницам: `views`, `entries`, `google`, `direct`, `seconds`, `buttons`, `checkouts` |
+| `pages` | по страницам: `views`, `entries`, `google`, `ai` (входы из ИИ-помощников), `ai_sources` (`{"ChatGPT": n, "Perplexity": n, …}`), `direct`, `seconds`, `buttons`, `checkouts`, `checkouts_google`, `checkouts_ai`, `checkouts_direct`, `checkout_sources` — источники переходов к оплате с этой страницы (с `checkout_pages_since`; до него переходы есть в `checkouts`, но без источника) |
 | `actions` | что нажимали: `kind` (`submit` — переход к оплате, `button`, `out`, `link`), `label`, `target`, `page`, `n` |
 | `entry_sources` | входы по каждому источнику: `[{source, group, n}]` |
-| `days` | по дням: `views`, `entries`, `google`, `direct`, `buttons`, `checkouts` |
+| `days` | по дням: `views`, `entries`, `google`, `ai`, `direct`, `buttons`, `checkouts`, `checkouts_google`, `checkouts_ai`, `checkouts_direct` |
 
 Сайты, скрытые в панели, не отдаются. Чужой для ключа сайт, скрытый сайт и
 сайт, с которого счётчик ничего не присылал, отвечают одинаково:

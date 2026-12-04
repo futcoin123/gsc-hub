@@ -21,6 +21,14 @@ All notable changes to this project are documented here. Format loosely follows
   views, entries by source, time, clicks, checkouts and their sources), pages
   and all clicks. Hidden sites are left out; with a group selected in the
   header, only its sites.
+- **AI assistants and checkout sources per page.** In `/api/v1/counter`
+  (with `site`) and in the CSV each page now has entries from AI assistants
+  (`ai`, per assistant in `ai_sources`) and checkouts by entry source
+  (`checkouts_google`, `checkouts_ai`, `checkouts_direct`); the same per day
+  and per site. The CSV gains a "days" section. The checkout source is now
+  stored with the page as well (`checkout_pages`, from 04.12.2026, reported
+  as `checkout_pages_since`); a staff visitor recognised later is subtracted
+  from it too.
 - **Consoles from the owner's consoles repository.** A console from that
   repository's `data.json` is connected without the "Connect" button: it has
   its own Google OAuth client and the panel refreshes its token with it. The

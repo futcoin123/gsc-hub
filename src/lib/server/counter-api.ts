@@ -84,28 +84,41 @@ export interface CounterTotals {
   checkouts: number;
 }
 
-export interface CounterSiteRow extends CounterTotals {
+export interface CounterSiteRow extends CounterTotals, CheckoutSplit {
   site: string;
   checkout_sources: { source: string; group: SourceGroup | 'unknown'; n: number }[];
   last_day: string | null;
 }
 
-export interface CounterPageRow {
+/** Переходы к оплате по источнику входа: Google, ИИ-помощники, прямые. */
+export interface CheckoutSplit {
+  checkouts_google: number;
+  checkouts_ai: number;
+  checkouts_direct: number;
+}
+
+export interface CounterPageRow extends CheckoutSplit {
   page: string;
   views: number;
   entries: number;
   google: number;
+  /** Входы из ИИ-помощников (ChatGPT, Perplexity, Gemini, Copilot, Claude). */
+  ai: number;
+  ai_sources: Record<string, number>;
   direct: number;
   seconds: number;
   buttons: number;
   checkouts: number;
+  /** Переходы к оплате с этой страницы по источнику входа — только с checkout_pages_since. */
+  checkout_sources: { source: string; group: SourceGroup | 'unknown'; n: number }[];
 }
 
-export interface CounterDayRow {
+export interface CounterDayRow extends CheckoutSplit {
   day: string;
   views: number;
   entries: number;
   google: number;
+  ai: number;
   direct: number;
   buttons: number;
   checkouts: number;
@@ -119,6 +132,18 @@ export interface CounterSiteDetail extends CounterSiteRow {
 }
 
 const emptyTotals = (): CounterTotals => ({ views: 0, entries: 0, sources: emptySplit(), visits: 0, bounces: 0, seconds: 0, buttons: 0, checkouts: 0 });
+
+const emptyCheckoutSplit = (): CheckoutSplit => ({ checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 0 });
+
+/** Источник перехода к оплате → колонка checkouts_google / _ai / _direct (или никакая). */
+function checkoutKey(source: string): keyof CheckoutSplit | null {
+  const s = source && source !== '(unknown)' ? sourceOf(source) : null;
+  if (!s) return null;
+  if (s.key === 'Google') return 'checkouts_google';
+  if (s.group === 'ai') return 'checkouts_ai';
+  if (s.group === 'direct') return 'checkouts_direct';
+  return null;
+}
 
 /** Источник перехода к оплате (вход того же посетителя) → подпись и группа. */
 function checkoutSources(rows: { source: string; n: number }[]): CounterSiteRow['checkout_sources'] {
@@ -145,6 +170,12 @@ function hostsInRange(db: Db, r: CounterRange): string[] {
   return rows.map((x) => x.host);
 }
 
+/** С какого дня переходы к оплате записаны и по странице (checkout_pages). */
+export function checkoutPagesSince(db: Db): string | null {
+  const r = db.prepare('SELECT MIN(day) AS day FROM checkout_pages').get() as { day: string | null };
+  return r.day;
+}
+
 /** Первый день, с которого у панели есть данные счётчика (после перехода на единый счётчик). */
 export function counterSince(db: Db): string | null {
   const r = db.prepare('SELECT MIN(day) AS day FROM button_clicks').get() as { day: string | null };
@@ -159,7 +190,7 @@ export function counterSites(db: Db, r: CounterRange, visible: (host: string) =>
   const sites = new Map<string, CounterSiteRow>();
   const row = (host: string) => {
     let cur = sites.get(host);
-    if (!cur) sites.set(host, (cur = { site: host, ...emptyTotals(), checkout_sources: [], last_day: null }));
+    if (!cur) sites.set(host, (cur = { site: host, ...emptyTotals(), ...emptyCheckoutSplit(), checkout_sources: [], last_day: null }));
     return cur;
   };
   for (const h of hostsInRange(db, r)) if (visible(h)) row(h);
@@ -203,7 +234,13 @@ export function counterSites(db: Db, r: CounterRange, visible: (host: string) =>
     .prepare('SELECT host, source, SUM(n) AS n FROM checkout_sources WHERE day >= ? AND day <= ? GROUP BY host, source')
     .all(r.start, r.end) as { host: string; source: string; n: number }[];
   const csBy = new Map<string, { source: string; n: number }[]>();
-  for (const c of cs) if (sites.has(c.host)) (csBy.get(c.host) ?? csBy.set(c.host, []).get(c.host)!).push(c);
+  for (const c of cs) {
+    const site = sites.get(c.host);
+    if (!site) continue;
+    (csBy.get(c.host) ?? csBy.set(c.host, []).get(c.host)!).push(c);
+    const k = checkoutKey(c.source);
+    if (k) site[k] += c.n;
+  }
   for (const [h, list] of csBy) sites.get(h)!.checkout_sources = checkoutSources(list);
 
   return [...sites.values()].sort((a, b) => b.checkouts - a.checkouts || b.entries - a.entries || b.views - a.views || a.site.localeCompare(b.site));
@@ -212,18 +249,18 @@ export function counterSites(db: Db, r: CounterRange, visible: (host: string) =>
 /** Один сайт: итоги, страницы, действия, источники входов и разбивка по дням. */
 export function counterSite(db: Db, rawHost: string, r: CounterRange): CounterSiteDetail {
   const host = normHost(rawHost);
-  const base = counterSites(db, r, (h) => h === host)[0] ?? { site: host, ...emptyTotals(), checkout_sources: [], last_day: null };
+  const base = counterSites(db, r, (h) => h === host)[0] ?? { site: host, ...emptyTotals(), ...emptyCheckoutSplit(), checkout_sources: [], last_day: null };
 
   const pages = new Map<string, CounterPageRow>();
   const page = (p: string) => {
     let cur = pages.get(p);
-    if (!cur) pages.set(p, (cur = { page: p, views: 0, entries: 0, google: 0, direct: 0, seconds: 0, buttons: 0, checkouts: 0 }));
+    if (!cur) pages.set(p, (cur = { page: p, views: 0, entries: 0, google: 0, ai: 0, ai_sources: {}, direct: 0, seconds: 0, buttons: 0, checkouts: 0, checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 0, checkout_sources: [] }));
     return cur;
   };
   const days = new Map<string, CounterDayRow>();
   const dayRow = (d: string) => {
     let cur = days.get(d);
-    if (!cur) days.set(d, (cur = { day: d, views: 0, entries: 0, google: 0, direct: 0, buttons: 0, checkouts: 0 }));
+    if (!cur) days.set(d, (cur = { day: d, views: 0, entries: 0, google: 0, ai: 0, direct: 0, buttons: 0, checkouts: 0, checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 0 }));
     return cur;
   };
   const entry = new Map<string, { source: string; group: SourceGroup; n: number }>();
@@ -251,6 +288,10 @@ export function counterSite(db: Db, rawHost: string, r: CounterRange): CounterSi
       } else if (s.group === 'direct') {
         p.direct += c.n;
         d.direct += c.n;
+      } else if (s.group === 'ai') {
+        p.ai += c.n;
+        d.ai += c.n;
+        p.ai_sources[s.label] = (p.ai_sources[s.label] ?? 0) + c.n;
       }
       const e = entry.get(s.label) ?? { source: s.label, group: s.group, n: 0 };
       e.n += c.n;
@@ -273,6 +314,26 @@ export function counterSite(db: Db, rawHost: string, r: CounterRange): CounterSi
     .prepare('SELECT page, SUM(seconds) AS s FROM page_time WHERE host = ? AND day >= ? AND day <= ? GROUP BY page')
     .all(host, r.start, r.end) as { page: string; s: number }[];
   for (const t of time) page(t.page).seconds += t.s;
+
+  // Источник перехода к оплате: по дням — с перехода на единый счётчик
+  // (checkout_sources), по страницам — с checkout_pages_since.
+  const csDays = db
+    .prepare('SELECT day, source, SUM(n) AS n FROM checkout_sources WHERE host = ? AND day >= ? AND day <= ? GROUP BY day, source')
+    .all(host, r.start, r.end) as { day: string; source: string; n: number }[];
+  for (const c of csDays) {
+    const k = checkoutKey(c.source);
+    if (k) dayRow(c.day)[k] += c.n;
+  }
+  const csPages = db
+    .prepare('SELECT page, source, SUM(n) AS n FROM checkout_pages WHERE host = ? AND day >= ? AND day <= ? GROUP BY page, source')
+    .all(host, r.start, r.end) as { page: string; source: string; n: number }[];
+  const byPage = new Map<string, { source: string; n: number }[]>();
+  for (const c of csPages) {
+    const k = checkoutKey(c.source);
+    if (k) page(c.page)[k] += c.n;
+    (byPage.get(c.page) ?? byPage.set(c.page, []).get(c.page)!).push(c);
+  }
+  for (const [p, list] of byPage) page(p).checkout_sources = checkoutSources(list);
 
   return {
     ...base,
@@ -306,7 +367,7 @@ export function counterAnswer(db: Db, caller: ApiCaller, get: (k: string) => unk
   }
   const hidden = excludedHosts(db);
   const visible = (h: string) => !hidden.has(h) && allowsSite(caller, h);
-  const head = { period_start: range.start, period_end: range.end, time_zone: DISPLAY_TIME_ZONE, counter_since: counterSince(db) };
+  const head = { period_start: range.start, period_end: range.end, time_zone: DISPLAY_TIME_ZONE, counter_since: counterSince(db), checkout_pages_since: checkoutPagesSince(db) };
   const site = String(get('site') ?? '').trim();
   if (!site) return { ...head, sites: counterSites(db, range, visible) };
   const host = counterHost(site);
@@ -323,23 +384,34 @@ export function counterAnswer(db: Db, caller: ApiCaller, get: (k: string) => unk
 export function counterCsv(db: Db, r: CounterRange, visible: (host: string) => boolean): string {
   const sites = counterSites(db, r, visible);
   const num = (n: number) => String(n);
-  let out = csvLine([`counter ${r.start} — ${r.end} (${DISPLAY_TIME_ZONE})`]);
+  const list = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k}:${n}`).join('; ');
+  const since = checkoutPagesSince(db);
+  let out = csvLine([`counter ${r.start} — ${r.end} (${DISPLAY_TIME_ZONE}); checkouts by page source since ${since ?? '—'}`]);
   out += '\n' + csvLine(['# sites']);
-  out += csvHeader(['site', 'visits', 'bounces', 'views', 'entries', 'google', 'bing', 'search', 'ai', 'social', 'site_referrals', 'direct', 'utm', 'seconds', 'buttons', 'checkouts', 'checkout_sources']);
+  out += csvHeader(['site', 'visits', 'bounces', 'views', 'entries', 'google', 'bing', 'search', 'ai', 'social', 'site_referrals', 'direct', 'utm', 'seconds', 'buttons', 'checkouts', 'checkouts_google', 'checkouts_ai', 'checkouts_direct', 'checkout_sources']);
   for (const x of sites) {
     const s = x.sources;
     out += csvLine([
       x.site, num(x.visits), num(x.bounces), num(x.views), num(x.entries),
       num(s.google), num(s.bing), num(s.search), num(s.ai), num(s.social), num(s.site), num(s.direct), num(s.tag),
-      num(x.seconds), num(x.buttons), num(x.checkouts),
+      num(x.seconds), num(x.buttons), num(x.checkouts), num(x.checkouts_google), num(x.checkouts_ai), num(x.checkouts_direct),
       x.checkout_sources.map((c) => `${c.source}:${c.n}`).join('; ')
     ]);
   }
   const details = sites.map((x) => counterSite(db, x.site, r));
   out += '\n' + csvLine(['# pages']);
-  out += csvHeader(['site', 'page', 'views', 'entries', 'google', 'direct', 'seconds', 'buttons', 'checkouts']);
+  out += csvHeader(['site', 'page', 'views', 'entries', 'google', 'ai', 'ai_sources', 'direct', 'seconds', 'buttons', 'checkouts', 'checkouts_google', 'checkouts_ai', 'checkouts_direct']);
   for (const d of details) {
-    for (const p of d.pages) out += csvLine([d.site, p.page, num(p.views), num(p.entries), num(p.google), num(p.direct), num(p.seconds), num(p.buttons), num(p.checkouts)]);
+    for (const p of d.pages) {
+      out += csvLine([d.site, p.page, num(p.views), num(p.entries), num(p.google), num(p.ai), list(p.ai_sources), num(p.direct), num(p.seconds), num(p.buttons), num(p.checkouts), num(p.checkouts_google), num(p.checkouts_ai), num(p.checkouts_direct)]);
+    }
+  }
+  out += '\n' + csvLine(['# days']);
+  out += csvHeader(['site', 'day', 'views', 'entries', 'google', 'ai', 'direct', 'buttons', 'checkouts', 'checkouts_google', 'checkouts_ai', 'checkouts_direct']);
+  for (const d of details) {
+    for (const x of d.days) {
+      out += csvLine([d.site, x.day, num(x.views), num(x.entries), num(x.google), num(x.ai), num(x.direct), num(x.buttons), num(x.checkouts), num(x.checkouts_google), num(x.checkouts_ai), num(x.checkouts_direct)]);
+    }
   }
   out += '\n' + csvLine(['# actions']);
   out += csvHeader(['site', 'page', 'kind', 'label', 'target', 'n']);

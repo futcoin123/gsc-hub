@@ -123,8 +123,12 @@ describe('свои по IP', () => {
   it('IP узнали позже — всё, что он успел сегодня, вычитается (и визит не пишется)', async () => {
     await buyer('futcoin.it', '198.51.100.21');
     expect(stats()).toMatchObject({ clicks: 3, seconds: 40, checkouts: 1 });
+    // Переход к оплате записан и по странице, с источником входа.
+    const pages = () => testDb.prepare('SELECT page, source, n FROM checkout_pages').all();
+    expect(pages()).toEqual([{ page: '/', source: 'google.com', n: 1 }]);
     rememberTeamIp(testDb, '198.51.100.21', 'browser');
     expect(stats()).toEqual({ clicks: 0, seconds: 0, checkouts: 0, visits: 0 });
+    expect(pages()).toEqual([]);
   });
 
   it('визит уже закрыт и записан — вычитается вместе с отказом', async () => {

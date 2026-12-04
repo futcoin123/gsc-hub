@@ -145,7 +145,7 @@ export function teamVisitorIds(db: Db, now: number = Date.now()): Set<string> {
 // ─── Журнал посетителя: что записано в статистику (для вычитания) ─────────
 
 export interface LedgerRow {
-  /** click — строка button_clicks, time — page_time, checkout — checkout_sources, visit — visit_stats. */
+  /** click — строка button_clicks, time — page_time, checkout — checkout_sources (и checkout_pages по page), visit — visit_stats. */
   what: 'click' | 'time' | 'checkout' | 'visit';
   day: string;
   host: string;
@@ -187,6 +187,10 @@ export function undoVisitor(db: Db, vid: string): number {
       } else if (r.what === 'checkout') {
         db.prepare('UPDATE checkout_sources SET n = n - 1 WHERE day = ? AND host = ? AND source = ?').run(r.day, r.host, r.label);
         db.prepare('DELETE FROM checkout_sources WHERE n <= 0 AND day = ? AND host = ? AND source = ?').run(r.day, r.host, r.label);
+        if (r.page) {
+          db.prepare('UPDATE checkout_pages SET n = n - 1 WHERE day = ? AND host = ? AND page = ? AND source = ?').run(r.day, r.host, r.page, r.label);
+          db.prepare('DELETE FROM checkout_pages WHERE n <= 0 AND day = ? AND host = ? AND page = ? AND source = ?').run(r.day, r.host, r.page, r.label);
+        }
       } else if (r.what === 'visit') {
         db.prepare('UPDATE visit_stats SET visits = MAX(visits - 1, 0), bounces = MAX(bounces - ?, 0) WHERE day = ? AND host = ?').run(r.label === 'bounce' ? 1 : 0, r.day, r.host);
       }
