@@ -15,8 +15,10 @@ All notable changes to this project are documented here. Format loosely follows
   with the server's public key (`node scripts/consoles.mjs data.json --hub …
   --emails …` → `src/lib/consoles.enc.json`); only the server can read them.
   On start the console is added (one with the same email is updated in
-  place) and ticked in "Консоли"; its sites come from Google. The first is
-  `todezabap81@` with the 7 fccoins sites.
+  place) and ticked in "Консоли"; its sites come from Google. All 14 consoles
+  of the repository are connected — 58 sites. A repository site is taken
+  only from its own console: a copy of the same domain in an older console
+  (connected with the button) is not shown — no duplicates, nothing deleted.
 - **"Найти сайт" (find a site)** in the menu: type a domain to see one
   site's numbers for the header period — Google across all consoles (clicks,
   impressions, CTR, position, a link to the full site page) and the site's

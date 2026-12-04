@@ -10,7 +10,10 @@
 // При запуске: новый файл (другой hash) — консоли с такой почтой обновляются на
 // месте (без второй копии), новые добавляются и сразу отмечаются у каждого
 // пользователя в «Консоли». Тот же файл повторно не применяется: удалённую в
-// панели консоль перезапуск не вернёт.
+// панели консоль перезапуск не вернёт. Сайты консоли из репозитория
+// (domains) панель берёт только из неё: копия того же домена в другой консоли
+// панели (подключённой раньше кнопкой) не показывается — без повторов и без
+// удаления старых консолей (assignedHosts, listSitesForAccount).
 import type { Db } from './db';
 import bundled from '$lib/consoles.enc.json';
 import { decryptKeyMap, type EncryptedMap } from './key-map';
@@ -22,6 +25,16 @@ export interface ImportedConsole {
   clientId: string;
   clientSecret: string;
   refreshToken: string;
+  /** Сайты этой консоли по репозиторию (домены без www). */
+  domains?: string[];
+}
+
+const bare = (h: string) => String(h).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^sc-domain:/, '').split('/')[0].replace(/^www\./, '').replace(/\.$/, '');
+
+/** Домен → консоль, из которой его брать (только существующие консоли). */
+export function assignedHosts(db: Db): Map<string, string> {
+  const rows = db.prepare('SELECT d.host, d.account_id FROM console_domains d JOIN google_accounts a ON a.id = d.account_id').all() as { host: string; account_id: string }[];
+  return new Map(rows.map((r) => [r.host, r.account_id]));
 }
 
 const SCOPE = 'https://www.googleapis.com/auth/webmasters https://www.googleapis.com/auth/siteverification';
@@ -57,6 +70,14 @@ export function importConsoles(db: Db, enc: EncryptedMap, now: number = Date.now
            VALUES (?, ?, NULL, '', ?, 0, ?, 'active', NULL, ?, NULL, ?, ?, ?, ?)`
         ).run(id, email, c.refreshToken, SCOPE, sec, sec, sec, c.clientId, c.clientSecret);
         ids.push(id);
+      }
+      // Сайты консоли по репозиторию: брать их только отсюда.
+      const id = ids[ids.length - 1];
+      db.prepare('DELETE FROM console_domains WHERE account_id = ?').run(id);
+      const put = db.prepare('INSERT OR REPLACE INTO console_domains (host, account_id) VALUES (?, ?)');
+      for (const d of Array.isArray(c.domains) ? c.domains : []) {
+        const h = bare(d);
+        if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)) put.run(h, id);
       }
     }
     // У кого в «Консоли» уже свой выбор — новая консоль в нём сразу отмечена.

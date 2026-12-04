@@ -18,11 +18,11 @@ const fingerprint = (pem) => createHash('sha256').update(pem.trim()).digest('hex
  * Только нужные поля; из data.json — по списку почт.
  * @param {any} input
  * @param {string[] | null} [emails]
- * @returns {{ email: string; clientId: string; clientSecret: string; refreshToken: string }[]}
+ * @returns {{ email: string; clientId: string; clientSecret: string; refreshToken: string; domains: string[] }[]}
  */
 export function pickConsoles(input, emails = null) {
-  const src = Array.isArray(input?.consoles) ? input.consoles.map((c) => ({ email: c.email, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken: c.refreshToken }))
-    : Array.isArray(input?.googleSearchConsoles) ? input.googleSearchConsoles.map((c) => ({ email: c.login, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken: c.refreshToken }))
+  const src = Array.isArray(input?.consoles) ? input.consoles.map((c) => ({ email: c.email, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken: c.refreshToken, domains: c.domains ?? [] }))
+    : Array.isArray(input?.googleSearchConsoles) ? input.googleSearchConsoles.map((c) => ({ email: c.login, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken: c.refreshToken, domains: (c.domains ?? []).map((d) => String(d.domain ?? '').trim().toLowerCase()).filter(Boolean) }))
     : [];
   const want = emails ? new Set(emails.map((e) => e.trim().toLowerCase())) : null;
   return src.filter((c) => c.email && c.clientId && c.clientSecret && c.refreshToken && (!want || want.has(String(c.email).toLowerCase())))
@@ -31,7 +31,7 @@ export function pickConsoles(input, emails = null) {
 
 /**
  * RSA-OAEP (SHA-256) прячет ключ AES-256-GCM. hash — от шифротекста, не от ключей.
- * @param {{ email: string; clientId: string; clientSecret: string; refreshToken: string }[]} consoles
+ * @param {{ email: string; clientId: string; clientSecret: string; refreshToken: string; domains?: string[] }[]} consoles
  * @param {string} publicKeyPem
  */
 export function encryptConsoles(consoles, publicKeyPem) {
@@ -67,7 +67,8 @@ async function main(argv) {
   if (!res.ok) throw new Error(`Панель не отдала открытый ключ: HTTP ${res.status}`);
   const { publicKey } = await res.json();
   writeFileSync(OUT, JSON.stringify(encryptConsoles(consoles, publicKey)) + '\n');
-  console.log(`Записано: ${OUT}. Консоли: ${consoles.map((c) => c.email).join(', ')}.`);
+  console.log(`Записано: ${OUT}. Консолей: ${consoles.length}, сайтов: ${consoles.reduce((a, c) => a + c.domains.length, 0)}.`);
+  for (const c of consoles) console.log(`  ${c.email}: ${c.domains.join(', ')}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

@@ -17,6 +17,7 @@ import {
 } from './accounts';
 import { listHiddenSites } from './hidden';
 import { excludedHosts, isExcluded } from './excluded-hosts';
+import { assignedHosts } from './console-import';
 import { activeGroupHosts, siteInHosts } from './site-groups';
 import { hostOfSite } from './site-events';
 import { mergePageFragments } from './merge-fragments';
@@ -154,7 +155,15 @@ export async function listSitesForAccount(
   // снаружи кэша: убрал или вернул — видно сразу.
   const sites = await listSitesForAccountAll(db, acc);
   const excluded = excludedHosts(db);
-  return excluded.size ? sites.filter((s) => !isExcluded(excluded, s.siteUrl)) : sites;
+  // Сайт из репозитория консолей — только из его консоли: копия в другой
+  // (старой) консоли панели не показывается (console-import.ts).
+  const assigned = assignedHosts(db);
+  if (!excluded.size && !assigned.size) return sites;
+  return sites.filter((s) => {
+    if (isExcluded(excluded, s.siteUrl)) return false;
+    const owner = assigned.get(hostKey(s.siteUrl));
+    return !owner || owner === acc.id;
+  });
 }
 
 /** Все сайты консоли, включая убранные из хаба (поиск сайта по домену). */

@@ -8,7 +8,8 @@ import { openDb, type Db } from '../src/lib/server/db';
 import { keyMapPublicInfo } from '../src/lib/server/key-map';
 import { importConsoles } from '../src/lib/server/console-import';
 import { listAccounts, upsertAccount, getAccount } from '../src/lib/server/accounts';
-import { refreshIfNeeded } from '../src/lib/server/google';
+import { refreshIfNeeded, listSitesForAccount } from '../src/lib/server/google';
+import { assignedHosts } from '../src/lib/server/console-import';
 import { setUserAccounts, userAccounts } from '../src/lib/server/user-selection';
 import { encryptConsoles, pickConsoles } from '../scripts/consoles.mjs';
 
@@ -29,7 +30,7 @@ const C = { email: 'Console1@Example.com', clientId: 'cid-1.apps.googleuserconte
 describe('консоли из репозитория', () => {
   it('из data.json — только почта, клиент и токен, по списку почт', () => {
     const data = { googleSearchConsoles: [{ login: 'a@x.com', password: 'p', twoFactor: 'u', clientId: 'c', clientSecret: 's', refreshToken: 'r', domains: [{ domain: 'a.de' }] }, { login: 'b@x.com', clientId: 'c2', clientSecret: 's2', refreshToken: 'r2' }] };
-    expect(pickConsoles(data, ['A@x.com'])).toEqual([{ email: 'a@x.com', clientId: 'c', clientSecret: 's', refreshToken: 'r' }]);
+    expect(pickConsoles(data, ['A@x.com'])).toEqual([{ email: 'a@x.com', clientId: 'c', clientSecret: 's', refreshToken: 'r', domains: ['a.de'] }]);
   });
 
   it('добавляет консоль со своим клиентом, отмечает её у пользователей, токен обновляет её клиентом', async () => {
@@ -63,5 +64,21 @@ describe('консоли из репозитория', () => {
     other.close();
     expect(importConsoles(db, enc)).toBeNull();
     expect(listAccounts(db)).toEqual([]);
+  });
+
+  it('сайт из репозитория — только из его консоли: копия в старой консоли не показывается', async () => {
+    upsertAccount(db, { id: 'old-btn', email: 'old@example.com', access_token: 'tok-old', refresh_token: 'r', expires_at: 9e9, scope: 'webmasters' });
+    const enc = encryptConsoles([{ ...C, domains: ['fccoins.de', 'www.fccoins.nl'] }], keyMapPublicInfo(db).publicKey);
+    importConsoles(db, enc);
+    expect(Object.fromEntries(assignedHosts(db))).toEqual({ 'fccoins.de': 'imp:console1@example.com', 'fccoins.nl': 'imp:console1@example.com' });
+    const entries = (urls: string[]) => ({ siteEntry: urls.map((siteUrl) => ({ siteUrl, permissionLevel: 'siteOwner' })) });
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.includes('oauth2')) return new Response(JSON.stringify({ access_token: 'tok-new', expires_in: 3600 }));
+      const auth = new Headers(init?.headers).get('authorization');
+      return new Response(JSON.stringify(auth === 'Bearer tok-old' ? entries(['sc-domain:fccoins.de', 'sc-domain:other-old.com']) : entries(['sc-domain:fccoins.de', 'sc-domain:fccoins.nl'])));
+    });
+    const sites = async (id: string) => (await listSitesForAccount(db, getAccount(db, id)!)).map((s) => s.siteUrl).sort();
+    expect(await sites('old-btn')).toEqual(['sc-domain:other-old.com']);
+    expect(await sites('imp:console1@example.com')).toEqual(['sc-domain:fccoins.de', 'sc-domain:fccoins.nl']);
   });
 });

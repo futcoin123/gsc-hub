@@ -125,6 +125,13 @@ CREATE TABLE IF NOT EXISTS indexnow_keys (
   added_at  INTEGER NOT NULL
 );
 
+-- Сайт из репозитория консолей — только из его консоли (console-import.ts):
+-- копия того же домена в другой (старой) консоли панели не показывается.
+CREATE TABLE IF NOT EXISTS console_domains (
+  host       TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL
+);
+
 -- Скрытые сайты (excluded-hosts.ts): по домену без www, ни в одном разделе.
 CREATE TABLE IF NOT EXISTS excluded_hosts (
   host     TEXT PRIMARY KEY,
