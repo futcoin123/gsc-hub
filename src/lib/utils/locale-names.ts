@@ -265,9 +265,9 @@ export function langRegion(lang: string | null | undefined): string | null {
 }
 
 /** Страна в «Карте ключей FUT» (DE, IT, ES, NL, PL, FR, AT, CH, UK, US) → ISO. */
-export const MAP_COUNTRY: Record<string, string> = { DE: 'DE', IT: 'IT', ES: 'ES', NL: 'NL', PL: 'PL', FR: 'FR', AT: 'AT', CH: 'CH', UK: 'GB', US: 'US' };
+export const MAP_COUNTRY: Record<string, string> = { DE: 'DE', IT: 'IT', ES: 'ES', NL: 'NL', PL: 'PL', FR: 'FR', AT: 'AT', CH: 'CH', SE: 'SE', UK: 'GB', US: 'US' };
 /** Язык по стране карты — если сайт не указал свой. */
-export const MAP_LANGUAGE: Record<string, string> = { DE: 'German', AT: 'German', CH: 'German', IT: 'Italian', ES: 'Spanish', NL: 'Dutch', PL: 'Polish', FR: 'French', UK: 'English', US: 'English' };
+export const MAP_LANGUAGE: Record<string, string> = { DE: 'German', AT: 'German', CH: 'German', IT: 'Italian', ES: 'Spanish', NL: 'Dutch', PL: 'Polish', FR: 'French', SE: 'Swedish', UK: 'English', US: 'English' };
 
 // Двухбуквенные зоны, которые обычно берут не ради страны.
 const GENERIC_CC = new Set(['co', 'io', 'gg', 'me', 'tv', 'ai', 'fm', 'ly', 'to', 'cc', 'ws', 'nu', 'la', 'sh', 'ac', 'im', 'ag', 'sc', 'vc', 'gl']);

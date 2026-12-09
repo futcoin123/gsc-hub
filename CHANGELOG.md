@@ -8,6 +8,15 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **The WoW key map in the hub.** The hub read only the FUT key map, so WoW
+  sites showed "нет в карте" on «Ключи сайтов». `scripts/key-map.mjs` now
+  takes both maps (`<FUT map.html> <WoW map.html>`) into one encrypted file and
+  refuses to run without either, so no map's sites drop out of the site row.
+  A WoW site's main keyword is its home page in the map; secondary ones are up
+  to three selling pages where the site is the main page for the keyword, with
+  Ahrefs volume in the keyword's country; articles and guides are left out.
+  14 WoW sites; tooltips name the map a keyword comes from. Sweden (SE) is a new
+  map country.
 - **On-site counter in the API.** `GET /api/v1/counter` and the MCP tool
   `site_counter` return the unified counter by API key: for every site of the
   key — page views, entries by source (Google, Bing, direct and others),

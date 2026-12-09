@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 // @ts-nocheck — скрипт для запуска руками; данные карты приходят без схемы.
-// «Карта ключей FUT» → src/lib/key-map.enc.json (зашифровано для хаба).
+// «Карта ключей FUT» и «Карта ключей WoW» → src/lib/key-map.enc.json
+// (зашифровано для хаба, одним файлом на обе карты).
 //
-//   node scripts/key-map.mjs <сохранённая страница карты.html> --hub <адрес хаба>
+//   node scripts/key-map.mjs <карта FUT.html> <карта WoW.html> --hub <адрес хаба>
+//
+// Какая карта в файле, скрипт узнаёт сам: у карты WoW в данных есть site_list.
+// Карту WoW хаб читает с 09.12.2026 (владелица: «почему тут нет ключей для
+// сайта? … ты смотришь обновления карт сайтов? вов и фут»).
 //
 // Из карты берутся только её собственные пометки: у страниц сайтов «основной»
 // (главный ключ сайта) и «второстепенный» — вид «Сайты» карты; плюс страницы
@@ -197,6 +202,89 @@ export function buildTopics(data) {
   return out;
 }
 
+// «Карта ключей WoW»: у каждого сайта (site_list) страницы rows — ключ
+// страницы (main), его варианты (variants), страна (geo), запросов по Ahrefs в
+// этой стране (v). Главная сайта (kind «главная сайта») — главный ключ сайта;
+// остальные продающие страницы — второстепенные. Статьи и гайды (info) не
+// берутся: по ним ссылки не покупают. Страница с role «sec» — вторая страница
+// чужого ключа на этом сайте: в ключи сайта идёт, в строку сайта — нет (там
+// только ключи, где сайт главный по карте).
+const WOW_HOME = 'главная сайта';
+const wowRows = (data) => {
+  const out = [];
+  for (const s of data.site_list ?? []) {
+    const host = hostOf(String(s.domain ?? ''));
+    if (!host) continue;
+    for (const r of s.rows ?? []) {
+      if (r.info || !norm(r.main) || !r.url || !r.geo) continue;
+      out.push({ host, r, home: r.kind === WOW_HOME });
+    }
+  }
+  return out;
+};
+const wowUpdated = (data) => (data.updated ? `WoW ${data.updated}` : 'WoW');
+export function buildWowKeyMap(data) {
+  const hosts = {};
+  for (const { host, r, home } of wowRows(data)) {
+    const list = (hosts[host] ??= []);
+    const key = norm(r.main);
+    if (list.some((p) => p.url === r.url && p.country === r.geo)) continue;
+    const alts = [];
+    for (const a of r.variants ?? []) {
+      const n = norm(a);
+      if (n && n !== key && !alts.includes(n)) alts.push(n);
+    }
+    list.push({ country: r.geo, url: r.url, key, role: home ? 'main' : 'secondary', alts, map: 'WoW' });
+  }
+  const sorted = {};
+  for (const h of Object.keys(hosts).sort()) sorted[h] = hosts[h].sort((a, b) => (a.role === b.role ? a.url.localeCompare(b.url) : a.role === 'main' ? -1 : 1));
+  return { mapUpdated: wowUpdated(data), hosts: sorted, topics: {}, headline: buildWowHeadline(data) };
+}
+/** Строка сайта по карте WoW: в каждой стране главная сайта и до 3 продающих страниц, где сайт главный, по запросам Ahrefs. */
+export function buildWowHeadline(data) {
+  const groups = new Map();
+  for (const x of wowRows(data)) {
+    const k = `${x.host}\t${x.r.geo}`;
+    (groups.get(k) ?? groups.set(k, []).get(k)).push(x);
+  }
+  const out = {};
+  for (const [k, items] of groups) {
+    const [host, country] = k.split('\t');
+    const v = (r) => Number(r.v) || 0;
+    const entry = (r, role) => ({ country, url: r.url, key: norm(r.main), role, volume: v(r), avg: v(r), ahrefs: v(r) || null, map: 'WoW' });
+    const main = items.filter((x) => x.home).slice(0, 1).map((x) => entry(x.r, 'main'));
+    const taken = new Set(main.map((m) => m.key));
+    const secondary = [];
+    for (const { r } of items.filter((x) => !x.home && x.r.role === 'main' && v(x.r) > 0).sort((a, b) => v(b.r) - v(a.r) || norm(a.r.main).localeCompare(norm(b.r.main)))) {
+      if (taken.has(norm(r.main)) || secondary.length >= HEADLINE_SECONDARY) continue;
+      taken.add(norm(r.main));
+      secondary.push(entry(r, 'secondary'));
+    }
+    if (main.length || secondary.length) (out[host] ??= []).push(...main, ...secondary);
+  }
+  return Object.fromEntries(Object.keys(out).sort().map((h) => [h, out[h]]));
+}
+
+/** Карта по данным страницы: FUT или WoW (у WoW есть site_list). */
+export const buildAnyKeyMap = (data) => (Array.isArray(data?.site_list) ? buildWowKeyMap(data) : buildKeyMap(data));
+
+/**
+ * Несколько карт в одну для хаба. Сайт, который есть в двух картах, берётся из
+ * первой; ключи темы — только из карт, где они есть (FUT).
+ */
+export function mergeKeyMaps(maps) {
+  const hosts = {};
+  const headline = {};
+  const topics = {};
+  for (const m of maps) {
+    for (const [h, pages] of Object.entries(m.hosts ?? {})) if (!hosts[h]) hosts[h] = pages;
+    for (const [h, keys] of Object.entries(m.headline ?? {})) if (!headline[h]) headline[h] = keys;
+    for (const [c, keys] of Object.entries(m.topics ?? {})) if (!topics[c]) topics[c] = keys;
+  }
+  const sortObj = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
+  return { mapUpdated: maps.map((m) => m.mapUpdated).filter(Boolean).join(' · ') || null, hosts: sortObj(hosts), topics: topics, headline: sortObj(headline) };
+}
+
 export const fingerprint = (pem) => createHash('sha256').update(pem.trim()).digest('hex').slice(0, 16);
 export const mapHash = (map) => createHash('sha256').update(JSON.stringify(map)).digest('hex');
 
@@ -220,14 +308,22 @@ export function encryptKeyMap(map, publicKeyPem) {
 }
 
 async function main(argv) {
-  const file = argv.find((a) => !a.startsWith('--'));
   const hubArg = argv.indexOf('--hub');
+  const files = argv.filter((a, i) => !a.startsWith('--') && !(hubArg >= 0 && i === hubArg + 1));
   const hub = (hubArg >= 0 ? argv[hubArg + 1] : process.env.HUB_URL ?? '').replace(/\/+$/, '');
-  if (!file || !hub) {
-    console.error('Запуск: node scripts/key-map.mjs <страница карты.html> --hub https://адрес-хаба');
+  if (!files.length || !hub) {
+    console.error('Запуск: node scripts/key-map.mjs <карта FUT.html> <карта WoW.html> --hub https://адрес-хаба');
     process.exit(2);
   }
-  const map = buildKeyMap(readMapHtml(readFileSync(file, 'utf8')));
+  const datas = files.map((f) => readMapHtml(readFileSync(f, 'utf8')));
+  // Строка сайта берётся из каждой новой карты целиком: без одной из карт её
+  // сайты пропали бы из «Ключей сайтов». Поэтому нужны обе.
+  const wow = datas.filter((d) => Array.isArray(d?.site_list)).length;
+  if (wow !== 1 || datas.length - wow !== 1) {
+    console.error(`Нужны обе карты, по одному файлу: «Карта ключей FUT» и «Карта ключей WoW» (передано FUT: ${datas.length - wow}, WoW: ${wow}).`);
+    process.exit(2);
+  }
+  const map = mergeKeyMaps([...datas.filter((d) => !Array.isArray(d?.site_list)), ...datas.filter((d) => Array.isArray(d?.site_list))].map(buildAnyKeyMap));
   const res = await fetch(`${hub}/key-map/public-key`);
   if (!res.ok) throw new Error(`Хаб не отдал открытый ключ: HTTP ${res.status}`);
   const hubState = await res.json();

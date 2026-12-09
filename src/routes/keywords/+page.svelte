@@ -15,6 +15,7 @@
   import { loadGroupItems, siteInTarget, pastGroupsOf } from '$lib/group-items.svelte';
   import { siteHref } from '$lib/utils/site';
   import { selecting } from '$lib/utils/selecting';
+  import { mapName, volumeTitle } from '$lib/utils/key-map';
 
   // Ключи карты по странам: у сайта с языковыми папками — главный и свои
   // второстепенные у каждой страны. В скобках — запросов в Google за сентябрь
@@ -30,7 +31,7 @@
   /** Консоль коротко: первые буквы адреса или названия. */
   const short = (v: string) => (v.length > 5 ? v.slice(0, 4) + '…' : v);
   const vol = (v: number) => v.toLocaleString('ru-RU');
-  const volTitle = (k: { volume: number; avg: number }) => `Запросов в Google по карте: ${vol(k.volume)} в сентябре 2026, в среднем ${vol(k.avg)} в месяц за год`;
+  const volTitle = volumeTitle;
 
   let { data } = $props();
   $effect.pre(() => useLabels(data.labels));
@@ -118,7 +119,7 @@
             <tr>
               <SortTh {sort} k="site" label="Сайт" />
               <SortTh {sort} k="account" label="Консоль" title="Консоль Search Console сайта — первые буквы, полностью — при наведении" />
-              <SortTh {sort} k="map" label="Карта ключей" title="Главный ключ сайта (зелёный) и до трёх продающих второстепенных — из «Карты ключей FUT», вид «План». В скобках — запросов в Google за сентябрь 2026 («Сент.» карты). Гайды, инструкции и ключи без запросов не показываются" />
+              <SortTh {sort} k="map" label="Карта ключей" title="Главный ключ сайта (зелёный) и до трёх продающих второстепенных — из «Карты ключей FUT» (вид «План», в скобках — запросов в Google за сентябрь 2026) или «Карты ключей WoW» (главная сайта и страницы, где сайт главный по ключу; в скобках — запросов по Ahrefs). Гайды, инструкции и ключи без запросов не показываются" />
               <SortTh {sort} k="impressions" label="Impr" num />
               <SortTh {sort} k="clicks" label="Clicks" num />
               <SortTh {sort} k="ctr" label="CTR" num />
@@ -153,13 +154,13 @@
                       {#each byCountry(km) as g (g.cc)}
                         <span class="flex flex-wrap items-center gap-1">
                           {#if km.main.length > 1}<span class="app-num w-6 text-[10px] text-ink-4" title={g.main[0]?.geo ?? g.secondary[0]?.geo}>{g.cc}</span>{/if}
-                          {#each g.main as m (m.key + m.url)}<span class="badge badge-ok" title="Главный ключ по «Карте ключей FUT» · {m.url} · {m.geo} · {volTitle(m)}">{m.key} ({vol(m.volume)})</span>{/each}
-                          {#each g.secondary as s2 (s2.key + s2.url)}<span class="badge badge-muted" title="Второстепенный ключ по «Карте ключей FUT» · {s2.url} · {s2.geo} · {volTitle(s2)}">{s2.key} ({vol(s2.volume)})</span>{/each}
+                          {#each g.main as m (m.key + m.url)}<span class="badge badge-ok" title="Главный ключ по {mapName(m)} · {m.url} · {m.geo} · {volTitle(m)}">{m.key} ({vol(m.volume)})</span>{/each}
+                          {#each g.secondary as s2 (s2.key + s2.url)}<span class="badge badge-muted" title="Второстепенный ключ по {mapName(s2)} · {s2.url} · {s2.geo} · {volTitle(s2)}">{s2.key} ({vol(s2.volume)})</span>{/each}
                         </span>
                       {/each}
                     </span>
                   {:else}
-                    <span class="text-ink-4" title="Сайта пока нет в «Карте ключей FUT». Хаб ищет его в карте раз в 3 дня — когда появится, ключи отметятся сами">нет в карте</span>
+                    <span class="text-ink-4" title="Сайта пока нет ни в «Карте ключей FUT», ни в «Карте ключей WoW». Хаб читает обе карты раз в 3 дня — когда сайт появится, ключи отметятся сами">нет в карте</span>
                   {/if}
                 </td>
                 {#if s.manual}

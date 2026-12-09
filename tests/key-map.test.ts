@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { openDb, type Db } from '../src/lib/server/db';
 import { importKeyMap, keyMapFor, keyMapAll, keyMapPublicInfo, decryptKeyMap } from '../src/lib/server/key-map';
 import { keyMarker, missingKeys, mapSummary, mainLabel, type MapPage, type MapKey } from '../src/lib/utils/key-map';
-import { buildKeyMap, buildHeadline, encryptKeyMap, readMapHtml } from '../scripts/key-map.mjs';
+import { buildKeyMap, buildHeadline, buildWowKeyMap, buildAnyKeyMap, mergeKeyMaps, encryptKeyMap, readMapHtml } from '../scripts/key-map.mjs';
+import { mapName, volumeTitle } from '../src/lib/utils/key-map';
 
 // Кусок данных «Карты ключей FUT» в том виде, как он лежит в странице карты.
 const DATA = {
@@ -66,6 +67,81 @@ describe('«Карта ключей FUT» → карта хаба', () => {
     const html = `<html><script id="data" type="application/json">${JSON.stringify(DATA)}</script></html>`;
     expect(readMapHtml(html).updated).toBe('2026-11-09');
     expect(() => readMapHtml('<html></html>')).toThrow(/нет данных карты/);
+  });
+});
+
+const WOW = {
+  updated: '09.12.2026 (v13.11d)',
+  site_list: [
+    {
+      id: 'u01',
+      domain: 'wowpowerleveling.co.uk',
+      rows: [
+        { geo: 'UK', url: '/', kind: 'главная сайта', role: 'main', main: 'wow power leveling', v: 60, info: false, variants: ['wow powerleveling', 'WoW Power Leveling'] },
+        { geo: 'UK', url: '/guides/max-level-wow/', kind: 'статья блога', role: 'main', main: 'max level wow', v: 260, info: true, variants: [] }
+      ]
+    },
+    {
+      id: 'D1',
+      domain: 'wow-gold-kaufen.de',
+      rows: [
+        { geo: 'DE', url: '/', kind: 'главная сайта', role: 'main', main: 'wow gold kaufen', v: 4300, info: false, variants: [] },
+        { geo: 'DE', url: '/wow-tbc-gold/', kind: 'золото: версия', role: 'main', main: 'wow tbc gold', v: 790, info: false, variants: [] },
+        { geo: 'DE', url: '/wow-classic-gold-kaufen/', kind: 'золото: версия', role: 'main', main: 'wow classic gold kaufen', v: 1800, info: false, variants: [] },
+        { geo: 'DE', url: '/wow-boost-kaufen/', kind: 'услуга', role: 'main', main: 'wow boost', v: 1800, info: false, variants: [] },
+        { geo: 'DE', url: '/wow-raid-boost/', kind: 'рейд', role: 'main', main: 'wow raid boost', v: 290, info: false, variants: [] },
+        { geo: 'DE', url: '/wow-power-leveling/', kind: 'услуга', role: 'sec', main: 'wow power leveling', v: 5000, info: false, variants: [] },
+        { geo: 'DE', url: '/wow-mop-gold-kaufen/', kind: 'золото: версия', role: 'main', main: 'wow mop gold kaufen', v: 0, info: false, variants: [] }
+      ]
+    }
+  ]
+};
+
+type Built = { mapUpdated: string | null; hosts: Record<string, MapPage[]>; headline: Record<string, MapKey[]>; topics: Record<string, string[]> };
+
+describe('«Карта ключей WoW» → карта хаба', () => {
+  const map = buildWowKeyMap(WOW) as unknown as Built;
+
+  it('главная сайта — главный ключ, продающие страницы — второстепенные, статьи не берутся', () => {
+    expect(map.mapUpdated).toBe('WoW 09.12.2026 (v13.11d)');
+    expect(Object.keys(map.hosts)).toEqual(['wow-gold-kaufen.de', 'wowpowerleveling.co.uk']);
+    expect(map.hosts['wowpowerleveling.co.uk']).toEqual([
+      { country: 'UK', url: '/', key: 'wow power leveling', role: 'main', alts: ['wow powerleveling'], map: 'WoW' }
+    ]);
+    const de = map.hosts['wow-gold-kaufen.de'];
+    expect(de[0]).toMatchObject({ url: '/', key: 'wow gold kaufen', role: 'main' });
+    expect(de.filter((p: MapPage) => p.role === 'secondary')).toHaveLength(6);
+  });
+
+  it('строка сайта: главная и до трёх продающих, где сайт главный, по Ahrefs; вторая страница чужого ключа и нули — нет', () => {
+    expect(map.headline['wowpowerleveling.co.uk']).toEqual([
+      { country: 'UK', url: '/', key: 'wow power leveling', role: 'main', volume: 60, avg: 60, ahrefs: 60, map: 'WoW' }
+    ]);
+    expect(map.headline['wow-gold-kaufen.de'].map((k: MapKey) => [k.key, k.role, k.volume])).toEqual([
+      ['wow gold kaufen', 'main', 4300],
+      ['wow boost', 'secondary', 1800],
+      ['wow classic gold kaufen', 'secondary', 1800],
+      ['wow tbc gold', 'secondary', 790]
+    ]);
+  });
+
+  it('скрипт сам узнаёт карту WoW и сводит обе карты в одну', () => {
+    const fut = buildAnyKeyMap(DATA) as unknown as Built;
+    const wow = buildAnyKeyMap(WOW) as unknown as Built;
+    expect(wow.mapUpdated).toMatch(/^WoW/);
+    const both = mergeKeyMaps([fut, wow]) as unknown as Built;
+    expect(Object.keys(both.hosts)).toEqual([...Object.keys(fut.hosts), ...Object.keys(wow.hosts)].sort());
+    expect(Object.keys(both.headline)).toEqual([...Object.keys(fut.headline), ...Object.keys(wow.headline)].sort());
+    expect(Object.keys(both.headline)).toContain('wow-gold-kaufen.de');
+    expect(both.topics).toEqual(fut.topics);
+    expect(both.mapUpdated).toBe('2026-11-09 · WoW 09.12.2026 (v13.11d)');
+  });
+
+  it('подсказки называют свою карту и свои цифры', () => {
+    expect(mapName({ map: 'WoW' })).toBe('«Карте ключей WoW»');
+    expect(mapName({})).toBe('«Карте ключей FUT»');
+    expect(volumeTitle({ volume: 4300, avg: 4300, map: 'WoW' })).toMatch(/Ahrefs/);
+    expect(volumeTitle({ volume: 230, avg: 140 })).toMatch(/в сентябре 2026/);
   });
 });
 

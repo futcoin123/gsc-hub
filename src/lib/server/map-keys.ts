@@ -22,7 +22,7 @@ import { mapGeo, type KeyRole, type MapKey, type MapPage } from '$lib/utils/key-
 import { siteHref } from '$lib/utils/site';
 
 /** Страна карты → код страны Search Console. */
-export const GSC_COUNTRY: Record<string, string> = { DE: 'deu', AT: 'aut', CH: 'che', IT: 'ita', ES: 'esp', NL: 'nld', PL: 'pol', FR: 'fra', UK: 'gbr', US: 'usa' };
+export const GSC_COUNTRY: Record<string, string> = { DE: 'deu', AT: 'aut', CH: 'che', IT: 'ita', ES: 'esp', NL: 'nld', PL: 'pol', FR: 'fra', SE: 'swe', UK: 'gbr', US: 'usa' };
 import { OWNERS_DAYS } from '$lib/utils/owners';
 
 export type MapKeyFlag = 'no-console' | 'not-ranking' | 'rival-above' | 'other-page';

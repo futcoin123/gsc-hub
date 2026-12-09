@@ -14,6 +14,8 @@ export interface MapPage {
   key: string;
   role: KeyRole;
   alts: string[];
+  /** Из какой карты: «WoW» — «Карта ключей WoW»; нет поля — «Карта ключей FUT». */
+  map?: 'WoW';
 }
 
 export interface KeyMark {
@@ -50,7 +52,7 @@ export function keyMarker(pages: MapPage[]): (query: string) => KeyMark | null {
 export function markTitle(m: KeyMark): string {
   const what = m.role === 'main' ? 'Главный ключ сайта' : 'Второстепенный ключ сайта';
   const via = m.same ? '' : ` — тот же запрос, что «${m.page.key}»`;
-  return `${what} по «Карте ключей FUT»${via}. Страница по карте: ${m.page.url} (${m.page.country})`;
+  return `${what} по ${mapName(m.page)}${via}. Страница по карте: ${m.page.url} (${m.page.country})`;
 }
 
 /** Страна страницы карты названием из списка владелицы: US → United States. */
@@ -70,7 +72,17 @@ export interface MapKey {
   avg: number;
   /** Частотность Ahrefs по карте; null — данных Ahrefs нет (карта до 18.11.2026 — тоже). */
   ahrefs?: number | null;
+  /** «WoW» — ключ из «Карты ключей WoW»: там только Ahrefs, volume и avg — тоже Ahrefs. */
+  map?: 'WoW';
 }
+
+/** Название карты ключа в подсказках: «Карте ключей FUT» или «Карте ключей WoW». */
+export const mapName = (k: { map?: string }) => (k.map === 'WoW' ? '«Карте ключей WoW»' : '«Карте ключей FUT»');
+/** Подсказка к числу запросов ключа карты. */
+export const volumeTitle = (k: { volume: number; avg: number; map?: string }) =>
+  k.map === 'WoW'
+    ? `Запросов в месяц по Ahrefs в стране ключа: ${k.volume.toLocaleString('ru-RU')} («Карта ключей WoW»)`
+    : `Запросов в Google по карте: ${k.volume.toLocaleString('ru-RU')} в сентябре 2026, в среднем ${k.avg.toLocaleString('ru-RU')} в месяц за год`;
 
 /**
  * Для строки сайта (просьба владелицы 14.11.2026, уточнено 17.11.2026): по

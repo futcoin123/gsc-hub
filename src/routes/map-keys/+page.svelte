@@ -208,7 +208,7 @@
     <div class="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2">
       <h1 class="text-base font-semibold">Ключи карты</h1>
       <PeriodNote start={period?.startDate ?? data.period.startDate} end={period?.endDate ?? data.period.endDate} note={prevLabel ? `сравнение — с ${prevLabel}` : ''} />
-      <span class="text-xs text-ink-3">Главные и второстепенные ключи из «Карты ключей FUT»: какой сайт должен стоять, где он стоит в Google в стране ключа за период из шапки и как изменилось к прошлому такому же отрезку, кто из ваших сайтов виден в этой стране по тому же ключу (за {rivalDays} дн.) и сколько ссылок куплено. Купить — «В группу» у ключа; безанкорные ссылки на главную — в раскрытой строке (нажмите на строку).</span>
+      <span class="text-xs text-ink-3">Главные и второстепенные ключи из «Карты ключей FUT» и «Карты ключей WoW»: какой сайт должен стоять, где он стоит в Google в стране ключа за период из шапки и как изменилось к прошлому такому же отрезку, кто из ваших сайтов виден в этой стране по тому же ключу (за {rivalDays} дн.) и сколько ссылок куплено. Купить — «В группу» у ключа; безанкорные ссылки на главную — в раскрытой строке (нажмите на строку).</span>
     </div>
     <div class="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-xs">
       <input class="input h-7 w-56 text-xs" placeholder="Ключ или сайт содержит…" bind:value={search} aria-label="Поиск ключа или сайта" />
