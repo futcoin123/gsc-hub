@@ -91,6 +91,14 @@
     return { start: shiftDay(end, -(period.days - 1)), end };
   });
   const cmpLabel = $derived(cmpRange ? (cmpRange.start === cmpRange.end ? fd(cmpRange.start) : `${fd(cmpRange.start)} – ${fd(cmpRange.end)}`) : '');
+  // «Сегодня» сравнивается с теми же часами дня сравнения: Google — до часа,
+  // который он уже выложил за сегодня; счётчик — до того же времени вчера.
+  const hm = (ms: number) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+  const sameHoursNote = $derived(
+    data.sameHoursUntil !== null && data.sameHoursUntil !== undefined
+      ? `, те же часы: Google до ${String(data.sameHoursUntil).padStart(2, '0')}:00${data.counterUntil ? `, счётчик до ${hm(data.counterUntil)}` : ''}`
+      : data.counterUntil ? `, счётчик — до ${hm(data.counterUntil)}` : ''
+  );
   let customDate = $state('');
   function setCmp(v: string) {
     const q = new URLSearchParams(page.url.searchParams);
@@ -392,7 +400,7 @@
       <h1 class="app-pagetitle">Dashboard</h1>
     </div>
     <div class="app-toolbar-right">
-      <PeriodNote note={data.comparable && cmpLabel ? `изменения — к ${cmpLabel}` : ''} />
+      <PeriodNote note={data.comparable && cmpLabel ? `изменения — к ${cmpLabel}${sameHoursNote}` : ''} />
       <div class="app-segmented" title="С чем сравнивать выбранный период: колонки «±» и пунктир на графике">
         <span class="app-segmented-label">Сравнить с</span>
         <button type="button" class:is-active={data.cmp.key === 'prev'} onclick={() => setCmp('prev')} title="Прошлый период той же длины, сразу перед выбранным">прошлым периодом</button>

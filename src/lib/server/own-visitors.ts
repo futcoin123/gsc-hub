@@ -200,6 +200,31 @@ export function undoVisitor(db: Db, vid: string): number {
   return rows.length;
 }
 
+/**
+ * Доля входов дня `day`, пришедших раньше момента cutMs, по сайтам — из
+ * журнала посетителей (он хранит время каждого события 2 дня; в статистике
+ * счётчика есть только дни). Для Dashboard: «Сегодня» со вчера — те же часы.
+ * Ключ '*' — доля по всем сайтам, для сайтов без записей в журнале.
+ */
+export function entryShareBefore(db: Db, day: string, cutMs: number): Map<string, number> {
+  const rows = db
+    .prepare(
+      `SELECT host, SUM(n) AS whole, SUM(CASE WHEN at < ? THEN n ELSE 0 END) AS before FROM visitor_events
+       WHERE what = 'click' AND kind = 'view' AND day = ? AND target NOT IN ('', '(internal)') GROUP BY host`
+    )
+    .all(cutMs, day) as { host: string; whole: number; before: number }[];
+  const out = new Map<string, number>();
+  let whole = 0, before = 0;
+  for (const r of rows) {
+    if (r.whole <= 0) continue;
+    out.set(r.host, r.before / r.whole);
+    whole += r.whole;
+    before += r.before;
+  }
+  if (whole > 0) out.set('*', before / whole);
+  return out;
+}
+
 // ─── Правила ───────────────────────────────────────────────────────────────
 
 // Язык сайта по домену (и по папке /it/, /es/… у сайтов на несколько стран).

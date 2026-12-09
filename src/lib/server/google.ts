@@ -1,7 +1,7 @@
 import type { Db } from './db';
 import { gscCached } from './gsc-cache';
 import { als } from './request-context';
-import { addCalendarDays, gscToday, completedDayRange, localToday, gscDayStartsAtLocal } from './gsc-calendar';
+import { addCalendarDays, gscToday, completedDayRange, localToday, gscDayStartsAtLocal, DISPLAY_TIME_ZONE } from './gsc-calendar';
 import { INSPECT_LIMIT, mapSettledLimit } from './concurrency';
 import { siteCountries } from '$lib/utils/site-geo';
 import { getGoogleClientId, getGoogleClientSecret } from './config';
@@ -412,6 +412,56 @@ export function hourInstant(key: string): number | null {
   }
   return null;
 }
+
+/** Час дня по Германии (0–23) для момента. */
+const localHourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: DISPLAY_TIME_ZONE, hour: '2-digit', hourCycle: 'h23' });
+export const localHour = (at: number) => Number(localHourFmt.format(new Date(at)));
+
+/** Час Google одного дня по Германии: начало часа (мс) и цифры за час. */
+export interface HourRow {
+  at: number;
+  clicks: number;
+  impressions: number;
+  position: number;
+}
+
+/**
+ * Почасовые данные одного дня по Германии (без других разрезов). Google
+ * хранит их около 10 дней — для сравнения «Сегодня» с теми же часами другого
+ * дня (Dashboard).
+ */
+async function hourlyDay(db: Db, acc: AccountRow, siteUrl: string, day: string): Promise<HourRow[]> {
+  const rows = await dailyQuery(db, acc, siteUrl, {
+    startDate: addCalendarDays(day, -1),
+    endDate: day,
+    dimensions: ['HOUR'],
+    dataState: 'HOURLY_ALL',
+    rowLimit: 200
+  });
+  const out: HourRow[] = [];
+  for (const r of rows) {
+    const at = hourInstant(r.keys[0] ?? '');
+    if (at === null || localToday(at) !== day) continue;
+    out.push({ at, clicks: r.clicks, impressions: r.impressions, position: r.position });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** Часы до cutHour (по Германии, не включая) → одна строка дня; пустой день — без строки. */
+export function hoursToDaily(day: string, rows: HourRow[], cutHour: number = 24): DailyRow[] {
+  let clicks = 0, impressions = 0, pw = 0;
+  for (const h of rows) {
+    if (localHour(h.at) >= cutHour) continue;
+    clicks += h.clicks;
+    impressions += h.impressions;
+    pw += h.position * h.impressions;
+  }
+  if (!clicks && !impressions) return [];
+  return [{ date: day, clicks, impressions, ctr: impressions ? clicks / impressions : 0, position: impressions ? pw / impressions : 0 }];
+}
+
+/** Сколько дней назад Google ещё отдаёт почасовые данные (с запасом). */
+const HOURLY_KEEP_DAYS = 8;
 
 async function dailyQuery(
   db: Db,
@@ -850,6 +900,13 @@ export interface DailyBreakdownFanOut {
   errors: { accountId: string; accountEmail: string; reason: string }[];
   /** False when the previous period falls outside the history the API keeps. */
   comparable: boolean;
+  /**
+   * «Сегодня» сравнивается с теми же часами дня сравнения: до какого часа по
+   * Германии (не включая), null — сравнение целыми днями. За сегодня Google
+   * отдаёт только прошедшие часы, а день сравнения — целиком: без этого
+   * «Сегодня» всегда в минусе (владелица 09.12.2026: «только минусов»).
+   */
+  sameHoursUntil: number | null;
 }
 
 // Search Console keeps roughly 16 months. Past half of that, the previous
@@ -984,7 +1041,7 @@ export async function fetchDailyBreakdown(
     }
   });
 
-  if (pairs.length === 0) return { entries: [], errors, comparable: compare ? true : canCompare(days) };
+  if (pairs.length === 0) return { entries: [], errors, comparable: compare ? true : canCompare(days), sameHoursUntil: null };
 
   // Both windows hold exactly `days` completed dates and sit next to each other,
   // so the comparison is between like and like.
@@ -996,6 +1053,58 @@ export async function fetchDailyBreakdown(
   // Per-pair: current, plus previous only when the history reaches it —
   // otherwise that is a second fan-out spent producing a fake -100%.
   const comparable = compare ? true : canCompare(days);
+
+  // «Сегодня» против одного дня в пределах почасовой истории Google — те же
+  // часы. Час отсечения — последний час, который Google уже выложил за
+  // сегодня (самый поздний среди всех сайтов), одинаковый для всех сайтов.
+  const today = localToday(now);
+  const prevAge = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${prevStart}T00:00:00Z`)) / 86_400_000);
+  if (comparable && currentStart === today && currentEnd === today && prevStart === prevEndAdj && prevAge >= 1 && prevAge <= HOURLY_KEEP_DAYS) {
+    const hours = await mapSettledLimit(
+      pairs.flatMap(({ acc, site }) => [{ acc, site, day: currentStart }, { acc, site, day: prevStart }]),
+      ({ acc, site, day }) => hourlyDay(db, acc, site.siteUrl, day)
+    );
+    let latest = -1;
+    for (let i = 0; i < hours.length; i += 2) {
+      const h = hours[i];
+      if (h.status === 'fulfilled') for (const r of h.value) if (r.impressions > 0 && r.at > latest) latest = r.at;
+    }
+    if (latest >= 0) {
+      const cut = localHour(latest) + 1;
+      const rest: typeof pairs = [];
+      const hourlyEntries: SiteDailyBreakdown[] = [];
+      pairs.forEach((p, i) => {
+        const cur = hours[i * 2];
+        const prev = hours[i * 2 + 1];
+        // Почасовые не пришли — этот сайт как раньше, целыми днями.
+        if (cur.status !== 'fulfilled' || prev.status !== 'fulfilled') return void rest.push(p);
+        const current = hoursToDaily(currentStart, cur.value);
+        const previous = hoursToDaily(prevStart, prev.value, cut);
+        hourlyEntries.push({
+          accountId: p.acc.id, accountEmail: p.acc.email, accountLabel: p.acc.label, siteUrl: p.site.siteUrl,
+          current, previous, currentTotals: totalsOf(current), previousTotals: totalsOf(previous), error: null
+        });
+      });
+      const byDay = rest.length ? await dailyBreakdownEntries(db, rest, { currentStart, currentEnd, prevStart, prevEnd: prevEndAdj, comparable }) : [];
+      // Порядок сайтов — как в списке консолей.
+      const order = new Map(pairs.map((p, i) => [`${p.acc.id}\n${p.site.siteUrl}`, i]));
+      const entries = [...hourlyEntries, ...byDay].sort((a, b) => (order.get(`${a.accountId}\n${a.siteUrl}`) ?? 0) - (order.get(`${b.accountId}\n${b.siteUrl}`) ?? 0));
+      return { entries, errors, comparable, sameHoursUntil: cut };
+    }
+  }
+
+  const entries = await dailyBreakdownEntries(db, pairs, { currentStart, currentEnd, prevStart, prevEnd: prevEndAdj, comparable });
+  return { entries, errors, comparable, sameHoursUntil: null };
+}
+
+/** Строки Dashboard целыми днями: текущее окно и (если можно) окно сравнения. */
+async function dailyBreakdownEntries(
+  db: Db,
+  pairs: { acc: AccountRow; site: SiteRow }[],
+  w: { currentStart: string; currentEnd: string; prevStart: string; prevEnd: string; comparable: boolean }
+): Promise<SiteDailyBreakdown[]> {
+  const { currentStart, currentEnd, prevStart, comparable } = w;
+  const prevEndAdj = w.prevEnd;
   const windows = pairs.flatMap(({ acc, site }) => [
     { acc, site, startDate: currentStart, endDate: currentEnd },
     ...(comparable ? [{ acc, site, startDate: prevStart, endDate: prevEndAdj }] : [])
@@ -1058,7 +1167,7 @@ export async function fetchDailyBreakdown(
     };
   });
 
-  return { entries, errors, comparable };
+  return entries;
 }
 
 export interface AggregatedQuery {

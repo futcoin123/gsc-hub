@@ -7,7 +7,8 @@ import { listSiteEvents, hostOfSite, toChartEvents } from '$lib/server/site-even
 import { listGroupPurchases } from '$lib/server/link-purchases';
 import { seedSiteLabels, siteLabels, autoLabel } from '$lib/server/site-labels';
 import { labelKey } from '$lib/utils/site-label';
-import { addCalendarDays } from '$lib/server/gsc-calendar';
+import { addCalendarDays, localToday } from '$lib/server/gsc-calendar';
+import { entryShareBefore } from '$lib/server/own-visitors';
 import { compareWindow } from '$lib/utils/compare-window';
 import { userFavorites } from '$lib/server/user-selection';
 import { clicksForRange, viewsByDay } from '$lib/server/button-clicks';
@@ -51,7 +52,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   // week — те же дни неделю назад, YYYY-MM-DD — свой день начала.
   const cmpRaw = url.searchParams.get('cmp') ?? 'prev';
   const cmp = compareWindow(cmpRaw, period.startDate, days, addCalendarDays);
-  const { entries, errors, comparable } = await fetchDailyBreakdown(db(), days, cmp.window);
+  const { entries, errors, comparable, sameHoursUntil } = await fetchDailyBreakdown(db(), days, cmp.window);
 
   const eventsByHost = new Map<string, ReturnType<typeof listSiteEvents>>();
   for (const ev of listSiteEvents(db())) {
@@ -88,6 +89,22 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   const prevWin = cmp.window ?? { startDate: addCalendarDays(period.startDate, -days), endDate: addCalendarDays(period.startDate, -1) };
   const extNow = externalVisits(period.startDate, period.endDate);
   const extPrev = externalVisits(prevWin.startDate, prevWin.endDate);
+  // «Сегодня» со вчера: счётчик хранит только дни, поэтому вчерашние входы
+  // урезаются до того же времени суток по журналу посетителей (время каждого
+  // входа он хранит 2 дня). Иначе неполный сегодняшний день всегда в минусе.
+  let counterUntil: number | null = null;
+  const today = localToday();
+  if (period.startDate === today && period.endDate === today && prevWin.startDate === prevWin.endDate && prevWin.startDate === addCalendarDays(today, -1)) {
+    counterUntil = Date.now() - 86_400_000;
+    const share = entryShareBefore(db(), prevWin.startDate, counterUntil);
+    const all = share.get('*');
+    if (all !== undefined) {
+      for (const [h, e] of extPrev) {
+        const f = share.get(h) ?? all;
+        for (const k of Object.keys(e) as (keyof Ext)[]) e[k] = Math.round(e[k] * f);
+      }
+    } else counterUntil = null;
+  }
 
   await seedSiteLabels(db());
   const rows = entries.map((e) => ({
@@ -132,7 +149,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   }
 
   autoLabel(db(), rows.map((r) => r.siteUrl));
-  return { entries: rows, errors, days, comparable, cmp: { key: cmp.key, start: cmp.window?.startDate ?? null, end: cmp.window?.endDate ?? null }, labels: siteLabels(db()), favorites: userFavorites(db()) };
+  return { entries: rows, errors, days, comparable, sameHoursUntil, counterUntil, cmp: { key: cmp.key, start: cmp.window?.startDate ?? null, end: cmp.window?.endDate ?? null }, labels: siteLabels(db()), favorites: userFavorites(db()) };
 };
 
 export const prerender = false;

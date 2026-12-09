@@ -9,7 +9,7 @@ import { openDb, type Db } from '../src/lib/server/db';
 import { ensureCounterKey } from '../src/lib/server/config';
 import { checkoutSourcesForRange, clicksForRange, resetVisits, sweepVisits, timeForRange, visitStatsForRange } from '../src/lib/server/button-clicks';
 import { counterLogSince } from '../src/lib/server/counter-log';
-import { cleanIp, clientIp, rememberTeamIp, removeTeamIp, siteLanguage, teamLinkOk, teamLinkToken, visitorId, listTeamIps } from '../src/lib/server/own-visitors';
+import { cleanIp, clientIp, entryShareBefore, ledger, rememberTeamIp, removeTeamIp, siteLanguage, teamLinkOk, teamLinkToken, visitorId, listTeamIps } from '../src/lib/server/own-visitors';
 import { counterKit } from '../src/lib/counter-kit.js';
 
 let testDb: Db;
@@ -190,5 +190,24 @@ describe('свои и роботы по поведению', () => {
     // 9 страниц — ещё человек.
     for (let i = 1; i <= 9; i++) await send('futcoin.it', '198.51.100.51', { k: 'view', p: `/q${i}/`, r: '=' });
     expect(stats().clicks).toBe(9);
+  });
+});
+
+describe('доля входов до того же времени вчера (Dashboard «Сегодня»)', () => {
+  it('по сайту и по всем сайтам; переходы внутри сайта не входы', () => {
+    const t0 = Date.parse('2026-12-08T08:00:00Z');
+    const v = (n: number) => 'v' + n.toString(16).padStart(16, '0');
+    const view = (vid: string, host: string, at: number, target = 'google.com') =>
+      ledger(testDb, vid, { what: 'click', day: '2026-12-08', host, page: '/', kind: 'view', target }, at);
+    view(v(1), 'a.it', t0);
+    view(v(2), 'a.it', t0 + 3600_000);
+    view(v(3), 'a.it', t0 + 5 * 3600_000);
+    view(v(3), 'a.it', t0 + 5 * 3600_000, '(internal)');
+    view(v(4), 'b.it', t0 + 6 * 3600_000);
+    const share = entryShareBefore(testDb, '2026-12-08', t0 + 2 * 3600_000);
+    expect(share.get('a.it')).toBeCloseTo(2 / 3);
+    expect(share.get('b.it')).toBe(0);
+    expect(share.get('*')).toBeCloseTo(2 / 4);
+    expect(entryShareBefore(testDb, '2026-12-07', t0).size).toBe(0);
   });
 });

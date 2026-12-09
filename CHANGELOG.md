@@ -139,6 +139,14 @@ All notable changes to this project are documented here. Format loosely follows
   the period, with quantity and remove controls.
 
 ### Changed
+- **Dashboard "Сегодня" compares the same hours.** The partial current day used
+  to be compared with the whole previous day, so every site showed a minus.
+  Google clicks and impressions now come hourly (Search Console's
+  last-hours data) up to the last published hour, and the comparison day is
+  cut at the same Berlin hour; counter columns (entries, checkouts), when
+  compared with yesterday, count up to the same time yesterday using the
+  share of entries in the visitor log. The period note says "те же часы:
+  Google до HH:00, счётчик до HH:MM". A site whose console gives no hourly data is compared as before.
 - **Counter check: "no time on page" only from 20 views.** fut-coins.es and
   fut-coins.pl had 5 views without time although the page code sends it
   (checked in a browser on the live sites, with futcoin.it and fut-coins.de).

@@ -6,6 +6,7 @@ import { openDb, type Db } from '../src/lib/server/db';
 import { upsertAccount, getAccount } from '../src/lib/server/accounts';
 import { setConfigValue } from '../src/lib/server/config';
 import { DEFAULT_LIMIT, INSPECT_LIMIT } from '../src/lib/server/concurrency';
+import { als } from '../src/lib/server/request-context';
 import {
   refreshIfNeeded,
   listSitesForAllAccounts,
@@ -927,6 +928,59 @@ describe('google.fetchDailyBreakdown', () => {
     expect(e.currentTotals.impressions).toBe(120);
     expect(e.previousTotals.clicks).toBe(5);
     expect(e.error).toBeNull();
+    expect(result.sameHoursUntil).toBeNull();
+  });
+
+  it('«Сегодня» сравнивается с теми же часами вчера, а не со всем вчерашним днём', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-09T10:30:00Z')); // 11:30 в Германии
+      // Своя консоль: отказ Google в почасовых запоминается по консоли и не должен задеть другие тесты.
+      upsertAccount(db, {
+        id: 'sh1', email: 'sh1@x', access_token: 't1', refresh_token: 'r', expires_at: Math.floor(Date.now() / 1000) + 7200, scope: 's'
+      });
+      const h = (key: string, clicks: number, impressions: number, position = 5) => ({ keys: [key], clicks, impressions, ctr: 0, position });
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/sites')) {
+          return new Response(JSON.stringify({ siteEntry: [
+            { siteUrl: 'https://a.com/', permissionLevel: 'siteOwner' },
+            { siteUrl: 'https://b.com/', permissionLevel: 'siteOwner' }
+          ] }), { status: 200 });
+        }
+        const b = JSON.parse(String(init?.body));
+        if (url.includes(encodeURIComponent('https://b.com/'))) {
+          // У b.com Google почасовые не отдаёт — как раньше, целыми днями.
+          if (b.dataState === 'HOURLY_ALL') return new Response('bad request', { status: 400 });
+          return new Response(JSON.stringify({ rows: [{ keys: [b.startDate], clicks: b.startDate === '2026-12-09' ? 1 : 4, impressions: 40, ctr: 0, position: 3 }] }), { status: 200 });
+        }
+        expect(b.dataState).toBe('HOURLY_ALL');
+        const rows = b.startDate === '2026-12-08'
+          ? [
+              h('2026-12-08T10:00:00-08:00', 9, 900), // 19:00 08.12 — вчера, не в «сегодня»
+              h('2026-12-08T15:00:00-08:00', 1, 10), // 00:00 09.12
+              h('2026-12-09T00:00:00-08:00', 1, 20) // 09:00 09.12 — последний выложенный час
+            ]
+          : [
+              h('2026-12-07T15:00:00-08:00', 2, 10, 4), // 00:00 08.12
+              h('2026-12-08T00:00:00-08:00', 0, 5, 6), // 09:00 08.12
+              h('2026-12-08T01:00:00-08:00', 5, 100), // 10:00 08.12 — позже отсечения
+              h('2026-12-08T10:00:00-08:00', 9, 900) // 19:00 08.12
+            ];
+        return new Response(JSON.stringify({ rows }), { status: 200 });
+      }));
+
+      const result = await als.run({ userId: null, range: { startDate: '2026-12-09', endDate: '2026-12-09', days: 1 } }, () => fetchDailyBreakdown(db, 1));
+      expect(result.sameHoursUntil).toBe(10);
+      expect(result.entries.map((e) => e.siteUrl)).toEqual(['https://a.com/', 'https://b.com/']);
+      const [a, bRow] = result.entries;
+      expect(a.currentTotals).toMatchObject({ clicks: 2, impressions: 30 });
+      expect(a.previousTotals).toMatchObject({ clicks: 2, impressions: 15 });
+      expect(a.previous[0].date).toBe('2026-12-08');
+      expect(bRow.currentTotals.clicks).toBe(1);
+      expect(bRow.previousTotals.clicks).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
