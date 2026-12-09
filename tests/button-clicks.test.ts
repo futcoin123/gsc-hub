@@ -44,12 +44,15 @@ describe('recordClick / clicksForRange', () => {
   });
   it('переход к оплате записывается на источник входа того же посетителя (30 минут)', () => {
     const t0 = Date.parse('2026-11-06T10:00:00Z');
-    rememberEntry('ip1', 'a.com', 'utm:chatgpt.com', t0);
-    rememberEntry('ip1', 'a.com', '(internal)', t0 + 60_000); // переход внутри сайта не перебивает
-    expect(entrySource('ip1', 'a.com', t0 + 10 * 60_000)).toBe('utm:chatgpt.com');
-    expect(entrySource('ip1', 'b.com', t0 + 10 * 60_000)).toBe('');
-    expect(entrySource('ip1', 'a.com', t0 + 31 * 60_000)).toBe('');
-    expect(entrySource('worker', 'a.com', t0)).toBe('');
+    rememberEntry(db, 'ip1', 'a.com', 'utm:chatgpt.com', t0);
+    rememberEntry(db, 'ip1', 'a.com', '(internal)', t0 + 60_000); // переход внутри сайта не перебивает
+    expect(entrySource(db, 'ip1', 'a.com', t0 + 10 * 60_000)).toBe('utm:chatgpt.com');
+    expect(entrySource(db, 'ip1', 'b.com', t0 + 10 * 60_000)).toBe('');
+    expect(entrySource(db, 'ip1', 'a.com', t0 + 31 * 60_000)).toBe('');
+    expect(entrySource(db, 'worker', 'a.com', t0)).toBe('');
+    // Новый вход с другим источником перебивает старый.
+    rememberEntry(db, 'ip1', 'a.com', 'https://www.google.com/', t0 + 40 * 60_000);
+    expect(entrySource(db, 'ip1', 'a.com', t0 + 41 * 60_000)).toBe('https://www.google.com/');
     recordCheckoutSource(db, 'a.com', 'utm:chatgpt.com', '2026-11-06');
     recordCheckoutSource(db, 'a.com', 'utm:chatgpt.com', '2026-11-06');
     recordCheckoutSource(db, 'a.com', '', '2026-11-06');

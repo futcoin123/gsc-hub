@@ -9,6 +9,7 @@
   import { sourceOf, GROUP_LABEL, type SourceGroup } from '$lib/utils/traffic-source';
   import { counterVerdict, type Finding } from '$lib/utils/counter-verdict';
   import { selecting } from '$lib/utils/selecting';
+  import { robotReasonsText } from '$lib/utils/robot-reason';
 
   let { data, form } = $props();
   const KIND: Record<string, string> = { view: 'Просмотр', submit: 'Перешёл к оплате', button: 'Кнопка', out: 'Ссылка на другой сайт', link: 'Обычная ссылка' };
@@ -98,10 +99,10 @@
     ['d', 'Прямые', 'Без адреса, откуда пришли: набрали адрес, закладка, приложение, мессенджер'],
     ['o', 'Прочее', 'Соцсети, другие сайты и ссылки с метками utm']
   ];
-  type Site = { host: string; impr: number; gsc: number; src: Src6 | null; bImpr: number | null; bClicks: number | null; views: number; seconds: number; avg: number | null; buttons: number; submits: number; rateSubmit: number | null; rateButton: number | null; visits: number; bounces: number; bounce: number | null };
+  type Site = { host: string; impr: number; gsc: number; src: Src6 | null; bImpr: number | null; bClicks: number | null; views: number; seconds: number; avg: number | null; buttons: number; submits: number; rateSubmit: number | null; rateButton: number | null; visits: number; bounces: number; bounce: number | null; rButtons: number; rSubmits: number; rbWhy: Record<string, number>; rsWhy: Record<string, number> };
   const sitesRaw = $derived.by(() => {
     const m = new Map<string, Site>();
-    const get = (h: string) => m.get(h) ?? (m.set(h, { host: h, impr: data.gscImpr[h] ?? 0, gsc: data.gsc[h] ?? 0, src: null, bImpr: bingOf(h)?.impressions ?? null, bClicks: bingOf(h)?.clicks ?? null, views: 0, seconds: 0, avg: null, buttons: 0, submits: 0, rateSubmit: null, rateButton: null, visits: data.visits[h]?.visits ?? 0, bounces: data.visits[h]?.bounces ?? 0, bounce: data.visits[h]?.visits ? data.visits[h].bounces / data.visits[h].visits : null }), m.get(h)!);
+    const get = (h: string) => m.get(h) ?? (m.set(h, { host: h, impr: data.gscImpr[h] ?? 0, gsc: data.gsc[h] ?? 0, src: null, bImpr: bingOf(h)?.impressions ?? null, bClicks: bingOf(h)?.clicks ?? null, views: 0, seconds: 0, avg: null, buttons: 0, submits: 0, rateSubmit: null, rateButton: null, visits: data.visits[h]?.visits ?? 0, bounces: data.visits[h]?.bounces ?? 0, bounce: data.visits[h]?.visits ? data.visits[h].bounces / data.visits[h].visits : null, rButtons: 0, rSubmits: 0, rbWhy: {}, rsWhy: {} }), m.get(h)!);
     for (const r of data.clicks) {
       const s = get(r.host);
       if (r.kind === 'view' && r.target !== '') {
@@ -118,6 +119,17 @@
     }
     for (const h of data.hosts) get(h);
     for (const t of data.time) get(t.host).seconds += t.seconds;
+    // Роботы и проверки — рядом с людьми, отдельным числом (robot-hits.ts).
+    for (const r of data.robots) {
+      const s = get(r.host);
+      if (r.kind === 'submit') {
+        s.rSubmits += r.n;
+        s.rsWhy[r.reason] = (s.rsWhy[r.reason] ?? 0) + r.n;
+      } else if (r.kind === 'button' || r.kind === 'out') {
+        s.rButtons += r.n;
+        s.rbWhy[r.reason] = (s.rbWhy[r.reason] ?? 0) + r.n;
+      }
+    }
     for (const s of m.values()) {
       s.avg = s.views ? s.seconds / s.views : null;
       s.rateSubmit = s.views ? s.submits / s.views : null;
@@ -235,17 +247,25 @@
   const checksBad = $derived(checks.filter((c: { rank: number }) => c.rank < 2).length);
   const checksWait = $derived(checks.filter((c: { rank: number }) => c.rank === 2).length);
   const periodLabel = $derived(data.period.startDate === data.period.endDate ? fmtDay(data.period.startDate) : `${fmtDay(data.period.startDate)} – ${fmtDay(data.period.endDate)}`);
+  const addWhy = (a: Record<string, number>, b: Record<string, number>) => {
+    const out = { ...a };
+    for (const [k, n] of Object.entries(b)) out[k] = (out[k] ?? 0) + n;
+    return out;
+  };
+  // Подсказка к числу роботов: причины и с какого дня их считаем.
+  const robotsFrom = $derived(data.robotsSince && data.robotsSince > data.period.startDate ? ` Роботов считаем с ${fmtDay(data.robotsSince)}: раньше их не записывали.` : '');
+  const robotTitle = (what: string, why: Record<string, number>) => `Не засчитано людям — ${what}: ${robotReasonsText(why)}.${robotsFrom}`;
   // Итого по всем сайтам в таблице: суммы, а среднее время и доли — по всем вместе.
   const totals = $derived(
     sitesRaw.reduce(
       (a, s) => ({
-        n: a.n + 1, impr: a.impr + s.impr, gsc: a.gsc + s.gsc, bImpr: a.bImpr + (s.bImpr ?? 0), bClicks: a.bClicks + (s.bClicks ?? 0), v: a.v + s.views, sec: a.sec + s.seconds, b: a.b + s.buttons, s: a.s + s.submits,
+        n: a.n + 1, impr: a.impr + s.impr, gsc: a.gsc + s.gsc, bImpr: a.bImpr + (s.bImpr ?? 0), bClicks: a.bClicks + (s.bClicks ?? 0), v: a.v + s.views, sec: a.sec + s.seconds, b: a.b + s.buttons, s: a.s + s.submits, rb: a.rb + s.rButtons, rs: a.rs + s.rSubmits, rbWhy: addWhy(a.rbWhy, s.rbWhy), rsWhy: addWhy(a.rsWhy, s.rsWhy),
         src: { g: a.src.g + (s.src?.g ?? 0), b: a.src.b + (s.src?.b ?? 0), s: a.src.s + (s.src?.s ?? 0), ai: a.src.ai + (s.src?.ai ?? 0), d: a.src.d + (s.src?.d ?? 0), o: a.src.o + (s.src?.o ?? 0) },
         withSrc: a.withSrc + (s.src ? 1 : 0),
         vis: a.vis + s.visits,
         bnc: a.bnc + s.bounces
       }),
-      { n: 0, impr: 0, gsc: 0, bImpr: 0, bClicks: 0, v: 0, sec: 0, b: 0, s: 0, src: { g: 0, b: 0, s: 0, ai: 0, d: 0, o: 0 } as Src6, withSrc: 0, vis: 0, bnc: 0 }
+      { n: 0, impr: 0, gsc: 0, bImpr: 0, bClicks: 0, v: 0, sec: 0, b: 0, s: 0, rb: 0, rs: 0, rbWhy: {} as Record<string, number>, rsWhy: {} as Record<string, number>, src: { g: 0, b: 0, s: 0, ai: 0, d: 0, o: 0 } as Src6, withSrc: 0, vis: 0, bnc: 0 }
     )
   );
   const sitesWord = (n: number) => {
@@ -303,7 +323,8 @@
         {/if}
         <ul class="ml-5 list-disc text-xs text-ink-3">
           <li>Просмотры и время считаются только у настоящих браузеров; боты и проверялки отсеиваются. Время — только пока страница видна на экране.</li>
-          <li>«Перешли к оплате» — нажали кнопку заказа и реально ушли на оплату / к партнёру; записывается на ту страницу, где нажали. Нажатие, после которого сайт не пустил дальше (например, сумма меньше минимума), не считается. Засчитывается, только если этот посетитель до того открывал страницы сайта, и не чаще раза в 30 минут на посетителя: три нажатия подряд одного человека и сотни нажатий проверки кнопок — один переход.</li><li>«Другие кнопки» — остальные кнопки и ссылки (например, «Order coins» в шапке, ссылки на другие сайты).</li>
+          <li>«Перешли к оплате» — нажали кнопку заказа и реально ушли на оплату / к партнёру; записывается на ту страницу, где нажали. Нажатие, после которого сайт не пустил дальше (например, сумма меньше минимума), не считается. Засчитывается человеку, только если этот посетитель до того открывал страницы сайта (хватит одной), с первого просмотра прошло не меньше 5 секунд, и не чаще раза в 30 минут на посетителя: три нажатия подряд одного человека и сотни нажатий проверки кнопок — один переход.</li><li>«Другие кнопки» — остальные кнопки и ссылки (например, «Order coins» в шапке, ссылки на другие сайты). Человеку засчитывается нажатие после просмотра сайта и не раньше чем через секунду после входа.</li>
+          <li>Роботы и проверки не выбрасываются: серым «+N роб.» рядом с людьми, причина — в подсказке (без просмотра сайта, слишком быстро, много страниц за минуту, браузер назвал себя роботом). Роботы с честным названием (Googlebot, Ahrefs, headless) отсеивает ещё код счётчика на сайте — до панели они не доходят.</li>
           <li>Чтобы кнопка считалась под своим именем, можно добавить ей <code>data-track="Название"</code>. Без cookie и личных данных.</li>
         </ul>
         {#if Object.keys(data.lastSeen).length}
@@ -316,7 +337,7 @@
       <h1 class="text-base font-semibold">Кнопки</h1>
       <PeriodNote start={data.period.startDate} end={data.period.endDate} />
       <span class="text-xs text-ink-3">{periodLabel}</span>
-      <span class="text-xs text-ink-3">· {fmt(totals.n)} {sitesWord(totals.n)} · показов в Google {fmt(totals.impr)} · кликов из Google {fmt(totals.gsc)}{bingCovers ? ` · кликов из Bing ${fmt(totals.bClicks)}` : ''} · просмотров {fmt(totals.v)} · других кнопок {fmt(totals.b)} · перешли к оплате {fmt(totals.s)}</span>
+      <span class="text-xs text-ink-3">· {fmt(totals.n)} {sitesWord(totals.n)} · показов в Google {fmt(totals.impr)} · кликов из Google {fmt(totals.gsc)}{bingCovers ? ` · кликов из Bing ${fmt(totals.bClicks)}` : ''} · просмотров {fmt(totals.v)} · других кнопок {fmt(totals.b)} · перешли к оплате {fmt(totals.s)}{totals.rs || totals.rb ? ` · роботы и проверки: к оплате ${fmt(totals.rs)}, кнопки ${fmt(totals.rb)}` : ''}</span>
       {#if data.hourly}
         {@const h = data.hourly}
         {@const hm = (ms: number) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' }).format(new Date(ms))}
@@ -498,9 +519,9 @@
               {#each SRC_COLS as [c, label, title] (c)}<SortTh {sort} k={`src_${c}` as K} {label} num {title} />{/each}
               <SortTh {sort} k="avg" label="Среднее время" num title="Сколько в среднем страница была открыта на экране (свёрнутая вкладка не считается)" />
               <SortTh {sort} k="bounce" label="Отказы" num title="Bounce rate: доля визитов, в которых посетитель открыл одну страницу и ничего не нажал (ни второй страницы, ни кнопки, ни ссылки) и ушёл. Визит — вход на сайт и всё, что было дальше без перерыва в 30 минут. Только сайты, чей счётчик передаёт, откуда пришёл посетитель; считается с 12.11.2026" />
-              <SortTh {sort} k="buttons" label="Другие кнопки" num title="Нажатия кнопок и ссылок, после которых заказа ещё нет: «Order coins» в шапке, ссылки на другие сайты" />
+              <SortTh {sort} k="buttons" label="Другие кнопки" num title="Нажатия кнопок и ссылок людьми, после которых заказа ещё нет: «Order coins» в шапке, ссылки на другие сайты. Нажатие без просмотра сайта или меньше чем через секунду после входа — робот или проверка: серым «+N роб.»" />
               <SortTh {sort} k="rateButton" label="% от просмотров" num title="Другие кнопки / просмотры страниц" />
-              <SortTh {sort} k="submits" label="Перешли к оплате" num title="Нажали кнопку заказа («Continue to checkout», «Afrekenen»…) и реально ушли на оплату / к партнёру. Если сайт не пустил (например, сумма мала) — не считается. Один посетитель — не чаще раза в 30 минут, и только если до этого открывал сайт" />
+              <SortTh {sort} k="submits" label="Перешли к оплате" num title="Люди: нажали кнопку заказа («Continue to checkout», «Afrekenen»…) и реально ушли на оплату / к партнёру. Если сайт не пустил (например, сумма мала) — не считается. Один посетитель — не чаще раза в 30 минут, только если до этого открывал сайт и прошло не меньше 5 секунд с первого просмотра. Остальное — роботы и проверки: серым «+N роб.»" />
               <SortTh {sort} k="rateSubmit" label="% от просмотров" num title="Перешли к оплате / просмотры страниц" />
             </tr>
             <!-- Итого — первой строкой и своим цветом, чтобы не путать с сайтами -->
@@ -516,9 +537,9 @@
               {#each SRC_COLS as [c] (c)}<td class="num app-num" title={totals.withSrc < totals.n ? `Только сайты, чей счётчик передаёт источник: ${totals.withSrc} из ${totals.n}` : ''}>{totals.withSrc ? fmt(totals.src[c]) : '—'}</td>{/each}
               <td class="num app-num">{dur(totals.v ? totals.sec / totals.v : null)}</td>
               <td class="num app-num" title={totals.vis ? `Визитов ${totals.vis}, из них отказов ${totals.bnc}` : ''}>{totals.vis ? pct(totals.bnc / totals.vis) : '—'}</td>
-              <td class="num app-num">{fmt(totals.b)}</td>
+              <td class="num app-num">{fmt(totals.b)}{#if totals.rb}<span class="ml-1 text-xs text-ink-4" title={robotTitle('роботы и проверки', totals.rbWhy)}>+{fmt(totals.rb)} роб.</span>{/if}</td>
               <td class="num app-num">{pct(totals.v ? totals.b / totals.v : null)}</td>
-              <td class="num app-num">{fmt(totals.s)}</td>
+              <td class="num app-num">{fmt(totals.s)}{#if totals.rs}<span class="ml-1 text-xs text-ink-4" title={robotTitle('роботы и проверки', totals.rsWhy)}>+{fmt(totals.rs)} роб.</span>{/if}</td>
               <td class="num app-num">{pct(totals.v ? totals.s / totals.v : null)}</td>
             </tr>
           </thead>
@@ -551,9 +572,9 @@
                 {/each}
                 <td class="num app-num">{dur(s.avg)}</td>
                 <td class="num app-num" title={s.visits ? `Визитов ${s.visits}, из них отказов ${s.bounces}` : 'Нет данных: счётчик сайта не передаёт, откуда пришёл посетитель, или визитов ещё не было'}>{s.bounce === null ? '—' : pct(s.bounce)}</td>
-                <td class="num app-num">{fmt(s.buttons)}</td>
+                <td class="num app-num">{fmt(s.buttons)}{#if s.rButtons}<span class="ml-1 text-xs text-ink-4" title={robotTitle('роботы и проверки', s.rbWhy)}>+{fmt(s.rButtons)} роб.</span>{/if}</td>
                 <td class="num app-num">{pct(s.rateButton)}</td>
-                <td class="num app-num font-semibold">{fmt(s.submits)}</td>
+                <td class="num app-num font-semibold">{fmt(s.submits)}{#if s.rSubmits}<span class="ml-1 text-xs font-normal text-ink-4" title={robotTitle('роботы и проверки', s.rsWhy)}>+{fmt(s.rSubmits)} роб.</span>{/if}</td>
                 <td class="num app-num">{pct(s.rateSubmit)}</td>
               </tr>
               {#if open.has(s.host)}

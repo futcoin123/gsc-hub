@@ -11,6 +11,7 @@ import { listAllKnownSites, hourlyStatus } from '$lib/server/google';
 import { activeGroupHosts } from '$lib/server/site-groups';
 import { bingConfigured, bingTotals, getBing } from '$lib/server/bing';
 import { counterChecks } from '$lib/server/counter-log';
+import { robotsForRange, robotsSince } from '$lib/server/robot-hits';
 import { localToday } from '$lib/server/gsc-calendar';
 import { counterOnlyHosts } from '$lib/server/own-sites';
 import { excludedHosts } from '$lib/server/excluded-hosts';
@@ -99,6 +100,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     clicks: clicks.filter((r) => mine(r.host)),
     time: time.filter((t) => mine(t.host)),
     checkoutSources: checkoutSourcesForRange(db(), period.startDate, period.endDate).filter((r) => mine(r.host)),
+    // Роботы и проверки: переходы к оплате и нажатия, не засчитанные людям (robot-hits.ts), и с какого дня их считаем.
+    robots: robotsForRange(db(), period.startDate, period.endDate).filter((r) => mine(r.host)),
+    robotsSince: robotsSince(db()),
     // Отказы: визиты и отказы по сайтам (только сайты, чей счётчик передаёт источник).
     visits: Object.fromEntries(visitStatsForRange(db(), period.startDate, period.endDate).filter((r) => mine(r.host)).map((r) => [r.host, { visits: r.visits, bounces: r.bounces }])) as Record<string, { visits: number; bounces: number }>,
     gsc,

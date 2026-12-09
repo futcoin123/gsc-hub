@@ -5,13 +5,16 @@ import { countedHosts, normHost } from './button-clicks';
 import { allowsSite, type ApiCaller } from './api-token';
 import { excludedHosts } from './excluded-hosts';
 import { sourceOf, type SourceGroup } from '$lib/utils/traffic-source';
+import { robotsByDay, robotsForRange, robotsSince } from './robot-hits';
 
 // Единый счётчик сайтов для /api/v1/counter и MCP (владелица 04.12.2026:
 // «добавь ручку счётчика» — для аудита FC-сайтов). Только чтение того, что
 // панель уже показывает в «Кнопках» и «Найти сайт»: просмотры с источниками,
 // визиты и отказы, время, нажатия, переходы к оплате и их источники.
 // Свои визиты и роботов панель отсеивает ещё при приёме (own-visitors.ts),
-// здесь их уже нет. Дни — по Берлину, как у счётчика.
+// в числах людей их нет. Роботы и проверки (переходы к оплате и нажатия, не
+// засчитанные людям) — отдельными полями *_robots с причинами (robot-hits.ts),
+// с robots_since. Дни — по Берлину, как у счётчика.
 
 export const COUNTER_MAX_DAYS = 480;
 
@@ -84,8 +87,16 @@ export interface CounterTotals {
   checkouts: number;
 }
 
-export interface CounterSiteRow extends CounterTotals, CheckoutSplit {
+/** Не засчитано людям: роботы и проверки (robot-hits.ts), только с robots_since. */
+export interface RobotSplit {
+  checkouts_robots: number;
+  buttons_robots: number;
+}
+
+export interface CounterSiteRow extends CounterTotals, CheckoutSplit, RobotSplit {
   site: string;
+  /** Причины по роботам и проверкам (к оплате и кнопки вместе): no-visit, fast, robot, bot. */
+  robot_reasons: Record<string, number>;
   checkout_sources: { source: string; group: SourceGroup | 'unknown'; n: number }[];
   last_day: string | null;
 }
@@ -113,7 +124,7 @@ export interface CounterPageRow extends CheckoutSplit {
   checkout_sources: { source: string; group: SourceGroup | 'unknown'; n: number }[];
 }
 
-export interface CounterDayRow extends CheckoutSplit {
+export interface CounterDayRow extends CheckoutSplit, RobotSplit {
   day: string;
   views: number;
   entries: number;
@@ -134,6 +145,9 @@ export interface CounterSiteDetail extends CounterSiteRow {
 const emptyTotals = (): CounterTotals => ({ views: 0, entries: 0, sources: emptySplit(), visits: 0, bounces: 0, seconds: 0, buttons: 0, checkouts: 0 });
 
 const emptyCheckoutSplit = (): CheckoutSplit => ({ checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 0 });
+const emptyRobots = () => ({ checkouts_robots: 0, buttons_robots: 0, robot_reasons: {} as Record<string, number> });
+/** Вид нажатия → поле роботов (как колонки людей: buttons — кнопка и ссылка на другой сайт). */
+const robotKey = (kind: string): keyof RobotSplit | null => (kind === 'submit' ? 'checkouts_robots' : kind === 'button' || kind === 'out' ? 'buttons_robots' : null);
 
 /** Источник перехода к оплате → колонка checkouts_google / _ai / _direct (или никакая). */
 function checkoutKey(source: string): keyof CheckoutSplit | null {
@@ -190,7 +204,7 @@ export function counterSites(db: Db, r: CounterRange, visible: (host: string) =>
   const sites = new Map<string, CounterSiteRow>();
   const row = (host: string) => {
     let cur = sites.get(host);
-    if (!cur) sites.set(host, (cur = { site: host, ...emptyTotals(), ...emptyCheckoutSplit(), checkout_sources: [], last_day: null }));
+    if (!cur) sites.set(host, (cur = { site: host, ...emptyTotals(), ...emptyCheckoutSplit(), ...emptyRobots(), checkout_sources: [], last_day: null }));
     return cur;
   };
   for (const h of hostsInRange(db, r)) if (visible(h)) row(h);
@@ -242,6 +256,13 @@ export function counterSites(db: Db, r: CounterRange, visible: (host: string) =>
     if (k) site[k] += c.n;
   }
   for (const [h, list] of csBy) sites.get(h)!.checkout_sources = checkoutSources(list);
+  for (const rb of robotsForRange(db, r.start, r.end)) {
+    const s = sites.get(rb.host);
+    const k = robotKey(rb.kind);
+    if (!s || !k) continue;
+    s[k] += rb.n;
+    s.robot_reasons[rb.reason] = (s.robot_reasons[rb.reason] ?? 0) + rb.n;
+  }
 
   return [...sites.values()].sort((a, b) => b.checkouts - a.checkouts || b.entries - a.entries || b.views - a.views || a.site.localeCompare(b.site));
 }
@@ -249,7 +270,7 @@ export function counterSites(db: Db, r: CounterRange, visible: (host: string) =>
 /** Один сайт: итоги, страницы, действия, источники входов и разбивка по дням. */
 export function counterSite(db: Db, rawHost: string, r: CounterRange): CounterSiteDetail {
   const host = normHost(rawHost);
-  const base = counterSites(db, r, (h) => h === host)[0] ?? { site: host, ...emptyTotals(), ...emptyCheckoutSplit(), checkout_sources: [], last_day: null };
+  const base = counterSites(db, r, (h) => h === host)[0] ?? { site: host, ...emptyTotals(), ...emptyCheckoutSplit(), ...emptyRobots(), checkout_sources: [], last_day: null };
 
   const pages = new Map<string, CounterPageRow>();
   const page = (p: string) => {
@@ -260,7 +281,7 @@ export function counterSite(db: Db, rawHost: string, r: CounterRange): CounterSi
   const days = new Map<string, CounterDayRow>();
   const dayRow = (d: string) => {
     let cur = days.get(d);
-    if (!cur) days.set(d, (cur = { day: d, views: 0, entries: 0, google: 0, ai: 0, direct: 0, buttons: 0, checkouts: 0, checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 0 }));
+    if (!cur) days.set(d, (cur = { day: d, views: 0, entries: 0, google: 0, ai: 0, direct: 0, buttons: 0, checkouts: 0, checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 0, checkouts_robots: 0, buttons_robots: 0 }));
     return cur;
   };
   const entry = new Map<string, { source: string; group: SourceGroup; n: number }>();
@@ -334,6 +355,10 @@ export function counterSite(db: Db, rawHost: string, r: CounterRange): CounterSi
     (byPage.get(c.page) ?? byPage.set(c.page, []).get(c.page)!).push(c);
   }
   for (const [p, list] of byPage) page(p).checkout_sources = checkoutSources(list);
+  for (const rb of robotsByDay(db, r.start, r.end, host)) {
+    const k = robotKey(rb.kind);
+    if (k) dayRow(rb.day)[k] += rb.n;
+  }
 
   return {
     ...base,
@@ -367,7 +392,7 @@ export function counterAnswer(db: Db, caller: ApiCaller, get: (k: string) => unk
   }
   const hidden = excludedHosts(db);
   const visible = (h: string) => !hidden.has(h) && allowsSite(caller, h);
-  const head = { period_start: range.start, period_end: range.end, time_zone: DISPLAY_TIME_ZONE, counter_since: counterSince(db), checkout_pages_since: checkoutPagesSince(db) };
+  const head = { period_start: range.start, period_end: range.end, time_zone: DISPLAY_TIME_ZONE, counter_since: counterSince(db), checkout_pages_since: checkoutPagesSince(db), robots_since: robotsSince(db) };
   const site = String(get('site') ?? '').trim();
   if (!site) return { ...head, sites: counterSites(db, range, visible) };
   const host = counterHost(site);
@@ -386,16 +411,17 @@ export function counterCsv(db: Db, r: CounterRange, visible: (host: string) => b
   const num = (n: number) => String(n);
   const list = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k}:${n}`).join('; ');
   const since = checkoutPagesSince(db);
-  let out = csvLine([`counter ${r.start} — ${r.end} (${DISPLAY_TIME_ZONE}); checkouts by page source since ${since ?? '—'}`]);
+  let out = csvLine([`counter ${r.start} — ${r.end} (${DISPLAY_TIME_ZONE}); checkouts by page source since ${since ?? '—'}; robots since ${robotsSince(db) ?? '—'}`]);
   out += '\n' + csvLine(['# sites']);
-  out += csvHeader(['site', 'visits', 'bounces', 'views', 'entries', 'google', 'bing', 'search', 'ai', 'social', 'site_referrals', 'direct', 'utm', 'seconds', 'buttons', 'checkouts', 'checkouts_google', 'checkouts_ai', 'checkouts_direct', 'checkout_sources']);
+  out += csvHeader(['site', 'visits', 'bounces', 'views', 'entries', 'google', 'bing', 'search', 'ai', 'social', 'site_referrals', 'direct', 'utm', 'seconds', 'buttons', 'checkouts', 'checkouts_google', 'checkouts_ai', 'checkouts_direct', 'checkout_sources', 'checkouts_robots', 'buttons_robots', 'robot_reasons']);
   for (const x of sites) {
     const s = x.sources;
     out += csvLine([
       x.site, num(x.visits), num(x.bounces), num(x.views), num(x.entries),
       num(s.google), num(s.bing), num(s.search), num(s.ai), num(s.social), num(s.site), num(s.direct), num(s.tag),
       num(x.seconds), num(x.buttons), num(x.checkouts), num(x.checkouts_google), num(x.checkouts_ai), num(x.checkouts_direct),
-      x.checkout_sources.map((c) => `${c.source}:${c.n}`).join('; ')
+      x.checkout_sources.map((c) => `${c.source}:${c.n}`).join('; '),
+      num(x.checkouts_robots), num(x.buttons_robots), list(x.robot_reasons)
     ]);
   }
   const details = sites.map((x) => counterSite(db, x.site, r));
@@ -407,10 +433,10 @@ export function counterCsv(db: Db, r: CounterRange, visible: (host: string) => b
     }
   }
   out += '\n' + csvLine(['# days']);
-  out += csvHeader(['site', 'day', 'views', 'entries', 'google', 'ai', 'direct', 'buttons', 'checkouts', 'checkouts_google', 'checkouts_ai', 'checkouts_direct']);
+  out += csvHeader(['site', 'day', 'views', 'entries', 'google', 'ai', 'direct', 'buttons', 'checkouts', 'checkouts_google', 'checkouts_ai', 'checkouts_direct', 'checkouts_robots', 'buttons_robots']);
   for (const d of details) {
     for (const x of d.days) {
-      out += csvLine([d.site, x.day, num(x.views), num(x.entries), num(x.google), num(x.ai), num(x.direct), num(x.buttons), num(x.checkouts), num(x.checkouts_google), num(x.checkouts_ai), num(x.checkouts_direct)]);
+      out += csvLine([d.site, x.day, num(x.views), num(x.entries), num(x.google), num(x.ai), num(x.direct), num(x.buttons), num(x.checkouts), num(x.checkouts_google), num(x.checkouts_ai), num(x.checkouts_direct), num(x.checkouts_robots), num(x.buttons_robots)]);
     }
   }
   out += '\n' + csvLine(['# actions']);

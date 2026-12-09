@@ -9,7 +9,7 @@ import { openDb, type Db } from '../src/lib/server/db';
 import { ensureCounterKey } from '../src/lib/server/config';
 import { checkoutSourcesForRange, clicksForRange, resetVisits, sweepVisits, timeForRange, visitStatsForRange } from '../src/lib/server/button-clicks';
 import { counterLogSince } from '../src/lib/server/counter-log';
-import { cleanIp, clientIp, entryShareBefore, ledger, rememberTeamIp, removeTeamIp, siteLanguage, teamLinkOk, teamLinkToken, visitorId, listTeamIps } from '../src/lib/server/own-visitors';
+import { cleanIp, clientIp, entryShareBefore, ledger, undoVisitor, rememberTeamIp, removeTeamIp, siteLanguage, teamLinkOk, teamLinkToken, visitorId, listTeamIps } from '../src/lib/server/own-visitors';
 import { counterKit } from '../src/lib/counter-kit.js';
 
 let testDb: Db;
@@ -35,8 +35,11 @@ async function send(h: string, ip: string, e: Record<string, unknown>) {
 }
 /** Покупатель: вход из Google, 40 секунд, кнопка, переход к оплате. */
 async function buyer(h: string, ip: string) {
+  // Часы панели идут вместе с покупателем: к оплате человек уходит не сразу (robot-hits.ts).
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['Date'] });
   await send(h, ip, { k: 'view', p: '/', r: 'www.google.com' });
   await send(h, ip, { k: 'time', p: '/', d: 40 });
+  vi.setSystemTime(Date.now() + 40_000);
   await send(h, ip, { k: 'link', p: '/', l: 'Vai al pagamento', t: '/pagamento/', b: 1 });
   await send(h, ip, { k: 'submit', p: '/', l: 'checkout ps', t: '/pagamento/' });
 }
@@ -55,6 +58,7 @@ beforeEach(() => {
   resetVisits();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   testDb.close();
   rmSync(dir, { recursive: true, force: true });
@@ -190,6 +194,19 @@ describe('свои и роботы по поведению', () => {
     // 9 страниц — ещё человек.
     for (let i = 1; i <= 9; i++) await send('futcoin.it', '198.51.100.51', { k: 'view', p: `/q${i}/`, r: '=' });
     expect(stats().clicks).toBe(9);
+  });
+
+  it('переход к оплате робота, засчитанный до того, как его узнали, — переносится в счёт роботов', async () => {
+    const { robotsForRange } = await import('../src/lib/server/robot-hits');
+    const { recordClick } = await import('../src/lib/server/button-clicks');
+    const vid = 'v' + '7'.repeat(16);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
+    // Переход к оплате уже записан людям (и в журнал посетителя), потом посетитель оказался роботом.
+    recordClick(testDb, { host: 'futcoin.it', page: '/', kind: 'submit', label: '/pagamento/', target: 'cassa' }, today);
+    ledger(testDb, vid, { what: 'click', day: today, host: 'futcoin.it', page: '/', kind: 'submit', label: '/pagamento/', target: 'cassa' });
+    undoVisitor(testDb, vid, true);
+    expect(clicksForRange(testDb, today, today).filter((r) => r.kind === 'submit')).toEqual([]);
+    expect(robotsForRange(testDb, today, today)).toEqual([{ host: 'futcoin.it', kind: 'submit', reason: 'robot', n: 1 }]);
   });
 });
 

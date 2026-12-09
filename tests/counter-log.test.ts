@@ -32,6 +32,8 @@ async function send(h: string, e: unknown, opts: { key?: string; ua?: string; ip
 }
 
 const log = () => counterLogSince(testDb, '2000-01-01');
+/** Сдвинуть часы (нужны vi.useFakeTimers({ toFake: ['Date'] })). */
+const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
 const day = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
 
 beforeEach(() => {
@@ -40,6 +42,7 @@ beforeEach(() => {
   key = ensureCounterKey(testDb);
 });
 afterEach(() => {
+  vi.useRealTimers();
   testDb.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -47,9 +50,12 @@ afterEach(() => {
 describe('журнал приёма /c', () => {
   it('принятые события: просмотр с источником и без, время, переход к оплате', async () => {
     const ip = 'v-one';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0));
     await send('fut-coins.nl', { k: 'view', p: '/', r: 'www.google.com' }, { ip });
     await send('fut-coins.nl', { k: 'view', p: '/x/' }, { ip });
     await send('fut-coins.nl', { k: 'time', p: '/', d: 12 }, { ip });
+    later(20_000); // человек выбирал пакет
     await send('fut-coins.nl', { k: 'submit', p: '/', l: 'checkout ps 500000', t: '/kassa/' }, { ip });
     const rows = log()['fut-coins.nl'];
     const got = Object.fromEntries(rows.map((r) => [`${r.kind}:${r.outcome}`, r.n]));
@@ -186,7 +192,7 @@ describe('переход к оплате без просмотра', () => {
     const { checkoutVerdict, markSeen } = await import('../src/lib/server/button-clicks');
     const M = 60_000;
     const t0 = Date.UTC(2026, 10, 13, 12, 0);
-    markSeen(testDb, 'v-tester', 'fccoinsprice.com', t0);
+    markSeen(testDb, 'v-tester', 'fccoinsprice.com', t0 - M);
     // Проверка кнопок: сотни нажатий подряд — один переход.
     const got = Array.from({ length: 200 }, (_, i) => checkoutVerdict(testDb, 'v-tester', 'fccoinsprice.com', t0 + i * 3000));
     expect(got.filter((v) => v === 'ok')).toHaveLength(1);
@@ -211,7 +217,10 @@ describe('переход к оплате без просмотра', () => {
 
   it('через /c: повтор в журнале как «repeat», в статистику идёт один переход', async () => {
     const ip = 'v-c';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0));
     await send('fut-coins.nl', { k: 'view', p: '/', r: '' }, { ip });
+    later(30_000);
     for (let i = 0; i < 5; i++) await send('fut-coins.nl', { k: 'submit', p: '/', l: `checkout ps ${100000 * (i + 1)}`, t: '/kassa/' }, { ip });
     await send('fut-coins.nl', { k: 'submit', p: '/', l: 'checkout ps 100000', t: '/kassa/' }, { ip: 'v-nobody' });
     const got = Object.fromEntries(log()['fut-coins.nl'].map((r) => [`${r.kind}:${r.outcome}`, r.n]));
@@ -219,6 +228,64 @@ describe('переход к оплате без просмотра', () => {
     expect(got['submit:repeat']).toBe(4);
     expect(got['submit:no-visit']).toBe(1);
     expect(clicksForRange(testDb, day(), day()).filter((r) => r.kind === 'submit').reduce((a, r) => a + r.n, 0)).toBe(1);
+  });
+
+  it('к оплате меньше 5 секунд после входа — «fast», окно считается от первого просмотра визита', async () => {
+    const { checkoutVerdict, markSeen } = await import('../src/lib/server/button-clicks');
+    const t0 = Date.UTC(2026, 11, 9, 12, 0);
+    markSeen(testDb, 'v-bot', 'fut-coins.nl', t0);
+    expect(checkoutVerdict(testDb, 'v-bot', 'fut-coins.nl', t0 + 2000)).toBe('fast');
+    // «fast» не занимает окно 30 минут: человек, который потом выбрал пакет, засчитан.
+    expect(checkoutVerdict(testDb, 'v-bot', 'fut-coins.nl', t0 + 6000)).toBe('ok');
+    // Вторая страница визита не сдвигает начало: 5 секунд — от первого просмотра.
+    markSeen(testDb, 'v-reader', 'fut-coins.nl', t0);
+    markSeen(testDb, 'v-reader', 'fut-coins.nl', t0 + 4000);
+    expect(checkoutVerdict(testDb, 'v-reader', 'fut-coins.nl', t0 + 5000)).toBe('ok');
+    // Вернулся через 4 часа — новый визит, отсчёт заново.
+    markSeen(testDb, 'v-reader', 'fut-coins.nl', t0 + 4 * H);
+    expect(checkoutVerdict(testDb, 'v-reader', 'fut-coins.nl', t0 + 4 * H + 1000)).toBe('fast');
+  });
+
+  it('нажатие кнопки: без просмотра сайта или меньше секунды после входа — не человек', async () => {
+    const { clickVerdict, markSeen } = await import('../src/lib/server/button-clicks');
+    const t0 = Date.UTC(2026, 11, 9, 12, 0);
+    expect(clickVerdict(testDb, 'v-x', 'fut-coins.nl', t0)).toBe('no-visit');
+    markSeen(testDb, 'v-x', 'fut-coins.nl', t0);
+    expect(clickVerdict(testDb, 'v-x', 'fut-coins.nl', t0 + 300)).toBe('fast');
+    expect(clickVerdict(testDb, 'v-x', 'fut-coins.nl', t0 + 1500)).toBe('ok');
+    expect(clickVerdict(testDb, 'v-x', 'futcoin.it', t0 + 1500)).toBe('no-visit');
+  });
+
+  it('через /c: роботы и проверки не в числах людей, а в отдельном счёте с причиной', async () => {
+    const { robotsForRange, robotTotals } = await import('../src/lib/server/robot-hits');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0));
+    // Проверка сайта: сразу кнопка без просмотра.
+    await send('fut-coins.nl', { k: 'submit', p: '/', l: 'checkout ps 100000', t: '/kassa/' }, { ip: 'v-check' });
+    await send('fut-coins.nl', { k: 'button', p: '/', l: 'Order', t: '#order' }, { ip: 'v-check' });
+    // Скрипт: открыл страницу и через секунду ушёл к оплате.
+    await send('fut-coins.nl', { k: 'view', p: '/', r: 'www.google.com' }, { ip: 'v-script' });
+    later(1000);
+    await send('fut-coins.nl', { k: 'submit', p: '/', l: 'checkout ps 100000', t: '/kassa/' }, { ip: 'v-script' });
+    // Человек: открыл страницу, через 3 секунды нажал «Order», через 40 секунд ушёл к оплате.
+    await send('fut-coins.nl', { k: 'view', p: '/', r: 'www.google.com' }, { ip: 'v-human' });
+    later(3000);
+    await send('fut-coins.nl', { k: 'button', p: '/', l: 'Order', t: '#order' }, { ip: 'v-human' });
+    later(40_000);
+    await send('fut-coins.nl', { k: 'submit', p: '/', l: 'checkout ps 100000', t: '/kassa/' }, { ip: 'v-human' });
+    // Повтор того же человека — не робот, просто не второй переход.
+    later(10_000);
+    await send('fut-coins.nl', { k: 'submit', p: '/', l: 'checkout ps 250000', t: '/kassa/' }, { ip: 'v-human' });
+
+    const people = clicksForRange(testDb, day(), day());
+    expect(people.filter((r) => r.kind === 'submit').reduce((a, r) => a + r.n, 0)).toBe(1);
+    expect(people.filter((r) => r.kind === 'button').reduce((a, r) => a + r.n, 0)).toBe(1);
+    const robots = robotTotals(robotsForRange(testDb, day(), day()));
+    expect(robots).toEqual({ checkouts: 2, buttons: 1, reasons: { 'no-visit': 2, fast: 1 } });
+    const got = Object.fromEntries(log()['fut-coins.nl'].map((r) => [`${r.kind}:${r.outcome}`, r.n]));
+    expect(got).toMatchObject({ 'submit:no-visit': 1, 'submit:fast': 1, 'submit:ok': 1, 'submit:repeat': 1, 'click:no-visit': 1, 'click:ok': 1 });
+    // Источник перехода к оплате человека — из базы (переживает выкладку панели).
+    expect(testDb.prepare('SELECT source, n FROM checkout_sources').all()).toEqual([{ source: 'google.com', n: 1 }]);
   });
 
   it('по одному-двум просмотрам отсутствие времени — не поломка', () => {

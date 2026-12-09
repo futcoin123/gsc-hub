@@ -3,10 +3,11 @@ import { db } from '$lib/server/db';
 import { listAllKnownSites } from '$lib/server/google';
 import { siteHostname } from '$lib/utils/url-filters';
 import { counterKeyOk } from '$lib/server/config';
-import { allowClick, checkoutVerdict, clicksToday, countedHosts, entrySource, isBotUA, markSeen, normHost, parseWorkerEvent, recordCheckoutSource, recordClick, recordTime, rememberEntry, trackVisit, workerEventInput } from '$lib/server/button-clicks';
+import { allowClick, checkoutVerdict, clickVerdict, clicksToday, countedHosts, entrySource, isBotUA, markSeen, normHost, parseWorkerEvent, recordCheckoutSource, recordClick, recordTime, rememberEntry, trackVisit, workerEventInput } from '$lib/server/button-clicks';
 import { logCounter, logKind, type CounterOutcome } from '$lib/server/counter-log';
 import { ledger, ownVisitor } from '$lib/server/own-visitors';
 import { localToday } from '$lib/server/gsc-calendar';
+import { recordRobot } from '$lib/server/robot-hits';
 
 // Приём событий счётчика от Cloudflare Worker ваших сайтов (без входа, но с
 // секретным ключом). Считаем только ваши сайты из подключённых консолей,
@@ -100,18 +101,21 @@ export const POST: RequestHandler = async ({ request }) => {
       if (await isKnownHost(host)) log('bad-key');
       return EMPTY();
     }
+    const day = localToday();
+    const clickKind = 'click' in parsed ? parsed.click.kind : 'time';
     if (isBotUA(ua)) {
       log('bot');
+      recordRobot(db(), host, clickKind, 'bot', day);
       return EMPTY();
     }
     // Свои (IP из панели, сайты на разных языках за день) и роботы (много
     // страниц за минуту) — не в статистику; см. own-visitors.ts.
-    const own = ownVisitor(db(), ip, host, 'time' in parsed ? parsed.time.page : parsed.click.page, 'time' in parsed ? 'time' : parsed.click.kind);
+    const own = ownVisitor(db(), ip, host, 'time' in parsed ? parsed.time.page : parsed.click.page, clickKind);
     if (own) {
       log(own);
+      if (own === 'robot') recordRobot(db(), host, clickKind, 'robot', day);
       return EMPTY();
     }
-    const day = localToday();
     // Сайта может не быть в Search Console (владелица добавляет сайты туда сама,
     // когда ей нужно): верный ключ есть только у её сайтов — событие принимаем.
     if ('time' in parsed) {
@@ -127,24 +131,35 @@ export const POST: RequestHandler = async ({ request }) => {
       log('limit');
       return EMPTY();
     }
-    // Переход к оплате без единого события с сайта от того же посетителя —
-    // проверка сайта или робот; повторный за 30 минут — тот же человек или
-    // проверка кнопок подряд (см. checkoutVerdict): не считаем.
+    // Переход к оплате без единого события с сайта от того же посетителя или
+    // раньше 5 секунд после входа — проверка сайта или робот; повторный за 30
+    // минут — тот же человек или проверка кнопок подряд (см. checkoutVerdict).
+    // Нажатие кнопки или ссылки без просмотра сайта или раньше секунды после
+    // входа — тоже не человек (clickVerdict). Роботы — в отдельный счёт.
     if (parsed.click.kind === 'submit') {
       const v = checkoutVerdict(db(), ip, host);
       if (v !== 'ok') {
         log(v);
+        if (v !== 'repeat') recordRobot(db(), host, 'submit', v, day);
         return EMPTY();
       }
+    } else if (parsed.click.kind !== 'view') {
+      const v = clickVerdict(db(), ip, host);
+      if (v !== 'ok') {
+        log(v);
+        recordRobot(db(), host, parsed.click.kind, v, day);
+        return EMPTY();
+      }
+      markSeen(db(), ip, host);
     } else markSeen(db(), ip, host);
     recordClick(db(), parsed.click, day);
     ledger(db(), ip, { what: 'click', day, host, page: parsed.click.page, kind: parsed.click.kind, label: parsed.click.label, target: parsed.click.target });
     log('ok');
     // Источник перехода к оплате — по входу того же посетителя (см. rememberEntry).
     trackVisit(db(), ip, host, parsed.click.kind, parsed.click.target);
-    if (parsed.click.kind === 'view') rememberEntry(ip, host, parsed.click.target);
+    if (parsed.click.kind === 'view') rememberEntry(db(), ip, host, parsed.click.target);
     else if (parsed.click.kind === 'submit') {
-      const source = entrySource(ip, host);
+      const source = entrySource(db(), ip, host);
       recordCheckoutSource(db(), host, source, day, parsed.click.page);
       ledger(db(), ip, { what: 'checkout', day, host, page: parsed.click.page, label: source || '(unknown)' });
     }

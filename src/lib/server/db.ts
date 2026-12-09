@@ -318,6 +318,26 @@ CREATE TABLE IF NOT EXISTS checkout_pages (
   n      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, host, page, source)
 );
+-- Откуда пришёл посетитель (вход на сайт), 30 минут: по нему — источник
+-- перехода к оплате. До 09.12.2026 жило в памяти и терялось при выкладке.
+CREATE TABLE IF NOT EXISTS counter_entries (
+  visitor TEXT NOT NULL,
+  host    TEXT NOT NULL,
+  source  TEXT NOT NULL,
+  at      INTEGER NOT NULL,
+  PRIMARY KEY (visitor, host)
+);
+-- Роботы и проверки (с 09.12.2026, просьба владелицы «чтобы верно считалось —
+-- что роботы, а что люди, и клики по кнопке также»): переходы к оплате и
+-- нажатия, которые не засчитаны как люди, — по дню, сайту, виду и причине.
+CREATE TABLE IF NOT EXISTS counter_robots (
+  day    TEXT NOT NULL,
+  host   TEXT NOT NULL,
+  kind   TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  n      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, host, kind, reason)
+);
 
 -- Язык страницы (атрибут lang у <html>) для колонок «Язык» и «Гео»:
 -- по главной сайта или его языковой папке; проверяется раз в неделю.

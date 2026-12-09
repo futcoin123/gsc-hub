@@ -9,7 +9,8 @@ import type { CounterLogRow } from '$lib/utils/counter-verdict';
 
 // team — свои (IP из панели или сайты на разных языках за день), robot — робот
 // (много страниц за минуту): не в статистику, см. own-visitors.ts.
-export type CounterOutcome = 'ok' | 'bad-key' | 'unknown-site' | 'bot' | 'limit' | 'bad-event' | 'no-visit' | 'repeat' | 'team' | 'robot';
+// fast — переход к оплате или нажатие слишком быстро после входа (robot-hits.ts).
+export type CounterOutcome = 'ok' | 'bad-key' | 'unknown-site' | 'bot' | 'limit' | 'bad-event' | 'no-visit' | 'fast' | 'repeat' | 'team' | 'robot';
 
 /** Вид события в журнале: просмотр с источником и без, время, переход к оплате, нажатие. */
 export function logKind(kind: string, target = ''): string {

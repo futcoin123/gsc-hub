@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, type Db } from '../src/lib/server/db';
 import { recordCheckoutSource, recordClick, recordTime } from '../src/lib/server/button-clicks';
+import { recordRobot } from '../src/lib/server/robot-hits';
 import { excludeHost } from '../src/lib/server/excluded-hosts';
 import type { ApiCaller } from '../src/lib/server/api-token';
 
@@ -123,8 +124,8 @@ describe('один сайт', () => {
       { source: 'Прямой заход', group: 'direct', n: 1 }
     ]);
     expect(r.days).toEqual([
-      { day: '2026-11-20', views: 3, entries: 3, google: 3, ai: 0, direct: 0, buttons: 1, checkouts: 1, checkouts_google: 1, checkouts_ai: 0, checkouts_direct: 0 },
-      { day: '2026-11-21', views: 2, entries: 1, google: 0, ai: 0, direct: 1, buttons: 0, checkouts: 1, checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 1 }
+      { day: '2026-11-20', views: 3, entries: 3, google: 3, ai: 0, direct: 0, buttons: 1, checkouts: 1, checkouts_google: 1, checkouts_ai: 0, checkouts_direct: 0, checkouts_robots: 0, buttons_robots: 0 },
+      { day: '2026-11-21', views: 2, entries: 1, google: 0, ai: 0, direct: 1, buttons: 0, checkouts: 1, checkouts_google: 0, checkouts_ai: 0, checkouts_direct: 1, checkouts_robots: 0, buttons_robots: 0 }
     ]);
   });
 
@@ -186,8 +187,8 @@ describe('файл CSV для «Кнопок»', () => {
     expect(parts[0]).toContain('2026-11-01');
     expect(parts[1].split('\n').slice(0, 3)).toEqual([
       '# sites',
-      'site,visits,bounces,views,entries,google,bing,search,ai,social,site_referrals,direct,utm,seconds,buttons,checkouts,checkouts_google,checkouts_ai,checkouts_direct,checkout_sources',
-      'futcoin.it,4,1,5,4,3,0,0,0,0,0,1,0,90,1,2,1,0,1,Google:1; Прямой заход:1'
+      'site,visits,bounces,views,entries,google,bing,search,ai,social,site_referrals,direct,utm,seconds,buttons,checkouts,checkouts_google,checkouts_ai,checkouts_direct,checkout_sources,checkouts_robots,buttons_robots,robot_reasons',
+      'futcoin.it,4,1,5,4,3,0,0,0,0,0,1,0,90,1,2,1,0,1,Google:1; Прямой заход:1,0,0,'
     ]);
     expect(parts[2].split('\n')[1]).toBe('site,page,views,entries,google,ai,ai_sources,direct,seconds,buttons,checkouts,checkouts_google,checkouts_ai,checkouts_direct');
     expect(parts[2]).toContain('futcoin.it,/,4,4,3,0,,1,90,1,1,0,0,0');
@@ -233,5 +234,33 @@ describe('ИИ и источники переходов к оплате по с�
     const csv = counterCsv(testDb, { start: '2026-11-01', end: '2026-11-30' }, () => true);
     expect(csv).toContain('futcoin.it,/comprare-crediti-fc-27/,4,3,0,3,ChatGPT:2; Perplexity:1,0,0,0,2,0,1,0');
     expect(csv).toContain('futcoin.it,2026-11-22,3,3,0,3,0,0,1,0,1,0');
+  });
+});
+
+describe('роботы и проверки отдельно от людей', () => {
+  beforeEach(() => {
+    // 23.11: два перехода к оплате без просмотра сайта, один слишком быстрый, нажатие кнопки робота по поведению.
+    recordRobot(testDb, 'futcoin.it', 'submit', 'no-visit', '2026-11-23', 2);
+    recordRobot(testDb, 'futcoin.it', 'submit', 'fast', '2026-11-23');
+    recordRobot(testDb, 'futcoin.it', 'button', 'robot', '2026-11-23');
+    // Просмотры и внутренние ссылки — не в счёт роботов-нажатий.
+    recordRobot(testDb, 'futcoin.it', 'view', 'bot', '2026-11-23');
+    recordRobot(testDb, 'futcoin.it', 'link', 'no-visit', '2026-11-23');
+  });
+
+  it('по сайту: числа людей не меняются, роботы — отдельными полями с причинами', () => {
+    const r = counterAnswer(testDb, ALL, get({ start: '2026-11-01', end: '2026-11-30' }), TODAY) as unknown as { robots_since: string; sites: Record<string, unknown>[] };
+    expect(r.robots_since).toBe('2026-11-23');
+    expect(r.sites.find((s) => s.site === 'futcoin.it')).toMatchObject({ checkouts: 2, buttons: 1, checkouts_robots: 3, buttons_robots: 1, robot_reasons: { 'no-visit': 2, fast: 1, robot: 1 } });
+    expect(r.sites.find((s) => s.site === 'fccoin.it')).toMatchObject({ checkouts_robots: 0, buttons_robots: 0, robot_reasons: {} });
+  });
+
+  it('по дням и в CSV', () => {
+    const r = counterAnswer(testDb, ALL, get({ site: 'futcoin.it', start: '2026-11-01', end: '2026-11-30' }), TODAY) as unknown as { days: Record<string, unknown>[] };
+    expect(r.days.find((d) => d.day === '2026-11-23')).toMatchObject({ checkouts: 0, checkouts_robots: 3, buttons_robots: 1 });
+    const csv = counterCsv(testDb, { start: '2026-11-01', end: '2026-11-30' }, () => true);
+    expect(csv.split('\n')[0]).toContain('robots since 2026-11-23');
+    expect(csv).toContain(',3,1,no-visit:2; fast:1; robot:1');
+    expect(csv).toContain('futcoin.it,2026-11-23,0,0,0,0,0,0,0,0,0,0,3,1');
   });
 });

@@ -91,6 +91,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   testDb.close();
   rmSync(dir, { recursive: true, force: true });
@@ -127,6 +128,10 @@ describe('единый счётчик: страница → сайт → пан�
     const kit = counterKit(SITE, 'https://panel.example', '/segnale/');
     const mod = await loadModule(kit.module);
     const p = runPage(kit.page, { referrer: 'https://www.google.com/' });
+    // Просмотр приходит в панель сразу, нажатие — через 12 секунд (часы панели идут вместе со страницей).
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await deliver(mod, p.beacons, kit.events);
+    vi.setSystemTime(Date.now() + 12_000);
     // Нажатие на кнопку-ссылку и 12 секунд на странице.
     const el = { tagName: 'A', innerText: 'Vai al pagamento', closest: () => el, hasAttribute: () => false, getAttribute: (a: string) => ({ href: '/pagamento/?p=ps&n=250000', class: 'btn btn-pri' } as Record<string, string>)[a] ?? null };
     p.fire('click', { target: el });

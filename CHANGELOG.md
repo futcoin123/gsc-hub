@@ -8,6 +8,18 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **Robots vs people in checkouts and clicks.** A checkout counts as a person's
+  only if at least 5 seconds passed since the visitor's first page view (any
+  view used to be enough); a button or link click only after a page view and
+  not sooner than one second after entry (clicks weren't checked before). The
+  rest — robots and site checks — is no longer dropped silently but counted
+  separately with a reason (no site view, too fast, many pages a minute, the
+  browser called itself a bot). «Кнопки» shows it in grey as "+N роб." next to
+  people in the "other buttons" and "went to checkout" columns; the API and CSV
+  have `checkouts_robots`, `buttons_robots`, `robot_reasons`, `robots_since`. A
+  robot's checkout counted before it was caught by behaviour moves to the robot
+  count. Counted from this release; past days can't be recalculated.
+
 - **The WoW key map in the hub.** The hub read only the FUT key map, so WoW
   sites showed "нет в карте" on «Ключи сайтов». `scripts/key-map.mjs` now
   takes both maps (`<FUT map.html> <WoW map.html>`) into one encrypted file and
@@ -376,6 +388,11 @@ All notable changes to this project are documented here. Format loosely follows
   changes reach the sites on their own. If the panel is down, the site works as
   usual, just without counting; a page never waits for the panel longer than a
   second.
+
+### Fixed
+- **Checkout source lost after a panel update.** The visitor's entry source was
+  kept in memory, so for half an hour after each deploy checkouts had no
+  source. It is now stored in the database.
 
 ### How to update
 One last time, copy the Worker code ("Кнопки" → "Как подключить счётчик") into

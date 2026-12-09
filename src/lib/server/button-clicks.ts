@@ -126,29 +126,52 @@ export function countedHosts(db: Db): Set<string> {
 // проверка кнопок fccoinsprice.com дала 143 «перехода»).
 const SEEN_MS = 3 * 3600_000;
 export const CHECKOUT_REPEAT_MS = 30 * 60_000;
+/** Человек выбирает платформу и пакет: к оплате раньше 5 секунд после первого просмотра сайта — робот или проверка. */
+export const CHECKOUT_MIN_MS = 5_000;
+/** Нажатие кнопки или ссылки раньше 1 секунды после первого просмотра сайта — не человек. */
+export const CLICK_MIN_MS = 1_000;
 let marks = 0;
 
-function visitorAt(db: Db, ip: string, host: string, kind: 'seen' | 'checkout'): number | null {
+// 'first' — первое событие визита (когда посетитель открыл сайт), 'seen' — последнее.
+function visitorAt(db: Db, ip: string, host: string, kind: 'seen' | 'checkout' | 'first'): number | null {
   const r = db.prepare('SELECT at FROM counter_visitors WHERE visitor = ? AND host = ? AND kind = ?').get(ip, host, kind) as { at: number } | undefined;
   return r ? r.at : null;
 }
-function setVisitorAt(db: Db, ip: string, host: string, kind: 'seen' | 'checkout', now: number): void {
+function setVisitorAt(db: Db, ip: string, host: string, kind: 'seen' | 'checkout' | 'first', now: number): void {
   db.prepare('INSERT INTO counter_visitors (visitor, host, kind, at) VALUES (?, ?, ?, ?) ON CONFLICT(visitor, host, kind) DO UPDATE SET at = excluded.at').run(ip, host, kind, now);
 }
 
 /** Посетитель прислал с сайта просмотр, время или нажатие. */
 export function markSeen(db: Db, ip: string, host: string, now: number = Date.now()): void {
   if (!ip || ip === 'worker' || ip === 'ping') return;
+  const prev = visitorAt(db, ip, host, 'seen');
+  // Новый визит (не было событий 3 часа) — запомнить, когда открыл сайт.
+  if (prev === null || now - prev >= SEEN_MS) setVisitorAt(db, ip, host, 'first', now);
   setVisitorAt(db, ip, host, 'seen', now);
-  if (++marks % 200 === 0) db.prepare('DELETE FROM counter_visitors WHERE at < ?').run(now - SEEN_MS);
+  if (++marks % 200 === 0) {
+    db.prepare('DELETE FROM counter_visitors WHERE at < ?').run(now - SEEN_MS);
+    db.prepare('DELETE FROM counter_entries WHERE at < ?').run(now - ENTRY_MS);
+  }
 }
 
-/** Засчитать ли переход к оплате: ok; no-visit — посетитель не был на сайте;
- *  repeat — тот же посетитель уже переходил к оплате меньше 30 минут назад. */
-export function checkoutVerdict(db: Db, ip: string, host: string, now: number = Date.now()): 'ok' | 'no-visit' | 'repeat' {
+/** Засчитать ли нажатие кнопки или ссылки человеку: no-visit — сайт не открывали; fast — нажал меньше чем через секунду после входа. */
+export function clickVerdict(db: Db, ip: string, host: string, now: number = Date.now()): 'ok' | 'no-visit' | 'fast' {
   if (!ip || ip === 'worker') return 'ok';
   const seen = visitorAt(db, ip, host, 'seen');
   if (seen === null || now - seen >= SEEN_MS) return 'no-visit';
+  const first = visitorAt(db, ip, host, 'first');
+  return first !== null && now - first < CLICK_MIN_MS ? 'fast' : 'ok';
+}
+
+/** Засчитать ли переход к оплате: ok; no-visit — посетитель не был на сайте;
+ *  fast — к оплате меньше 5 секунд после первого просмотра сайта (робот, проверка);
+ *  repeat — тот же посетитель уже переходил к оплате меньше 30 минут назад. */
+export function checkoutVerdict(db: Db, ip: string, host: string, now: number = Date.now()): 'ok' | 'no-visit' | 'fast' | 'repeat' {
+  if (!ip || ip === 'worker') return 'ok';
+  const seen = visitorAt(db, ip, host, 'seen');
+  if (seen === null || now - seen >= SEEN_MS) return 'no-visit';
+  const first = visitorAt(db, ip, host, 'first');
+  if (first !== null && now - first < CHECKOUT_MIN_MS) return 'fast';
   const prev = visitorAt(db, ip, host, 'checkout');
   setVisitorAt(db, ip, host, 'checkout', now);
   return prev !== null && now - prev < CHECKOUT_REPEAT_MS ? 'repeat' : 'ok';
@@ -156,23 +179,22 @@ export function checkoutVerdict(db: Db, ip: string, host: string, now: number = 
 
 // ─── Переход к оплате по источнику ──────────────────────────────────────────
 // Сайт посетителю ничего не запоминает, поэтому источник перехода к оплате
-// панель берёт у входа того же посетителя (тот же адрес от Worker'а) на этот
-// же сайт за последние 30 минут. Связка живёт только в памяти панели.
+// панель берёт у входа того же посетителя (тот же код от Worker'а) на этот
+// же сайт за последние 30 минут. С 09.12.2026 связка в базе (counter_entries):
+// в памяти она терялась при каждой выкладке панели.
 const ENTRY_MS = 30 * 60_000;
-const entries = new Map<string, { src: string; at: number }>();
 
 /** Просмотр с источником (не переход внутри сайта) — запомнить, откуда пришёл. */
-export function rememberEntry(ip: string, host: string, target: string, now: number = Date.now()): void {
+export function rememberEntry(db: Db, ip: string, host: string, target: string, now: number = Date.now()): void {
   if (!ip || ip === 'worker' || !target || target === '(internal)') return;
-  entries.set(`${ip}\n${host}`, { src: target, at: now });
-  if (entries.size > 50_000) for (const [k, v] of entries) if (now - v.at > ENTRY_MS) entries.delete(k);
+  db.prepare('INSERT INTO counter_entries (visitor, host, source, at) VALUES (?, ?, ?, ?) ON CONFLICT(visitor, host) DO UPDATE SET source = excluded.source, at = excluded.at').run(ip, host, target, now);
 }
 
 /** Откуда пришёл посетитель, который сейчас перешёл к оплате; '' — неизвестно. */
-export function entrySource(ip: string, host: string, now: number = Date.now()): string {
+export function entrySource(db: Db, ip: string, host: string, now: number = Date.now()): string {
   if (!ip || ip === 'worker') return '';
-  const e = entries.get(`${ip}\n${host}`);
-  return e && now - e.at < ENTRY_MS ? e.src : '';
+  const e = db.prepare('SELECT source, at FROM counter_entries WHERE visitor = ? AND host = ?').get(ip, host) as { source: string; at: number } | undefined;
+  return e && now - e.at < ENTRY_MS ? e.source : '';
 }
 
 // ─── Отказы (bounce rate) ───────────────────────────────────────────────────

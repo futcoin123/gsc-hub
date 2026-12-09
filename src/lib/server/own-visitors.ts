@@ -27,6 +27,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { Db } from './db';
 import { getConfigValue, setConfigValue } from './config';
+import { recordRobot } from './robot-hits';
 
 export type OwnReason = 'team' | 'robot';
 
@@ -173,11 +174,13 @@ export function ledger(db: Db, vid: string, r: LedgerRow, now: number = Date.now
 }
 
 /** Вычесть из статистики всё, что записано за этим посетителем, и забыть его журнал. */
-export function undoVisitor(db: Db, vid: string): number {
+export function undoVisitor(db: Db, vid: string, robot = false): number {
   const rows = db.prepare('SELECT day, host, what, page, kind, label, target, n FROM visitor_events WHERE visitor = ?').all(vid) as Required<LedgerRow>[];
   db.transaction(() => {
     for (const r of rows) {
       if (r.what === 'click') {
+        // Робот: его уже засчитанные переходы к оплате и нажатия — в счёт роботов.
+        if (robot) recordRobot(db, r.host, r.kind, 'robot', r.day, r.n);
         const w = [r.day, r.host, r.page, r.kind, r.label, r.target];
         db.prepare('UPDATE button_clicks SET n = n - ? WHERE day = ? AND host = ? AND page = ? AND kind = ? AND label = ? AND target = ?').run(r.n, ...w);
         db.prepare('DELETE FROM button_clicks WHERE n <= 0 AND day = ? AND host = ? AND page = ? AND kind = ? AND label = ? AND target = ?').run(...w);
@@ -276,7 +279,7 @@ export function ownVisitor(db: Db, vid: string, host: string, page: string, kind
     const recent = (db.prepare("SELECT COUNT(*) AS n FROM visitor_events WHERE visitor = ? AND what = 'click' AND kind = 'view' AND at > ?").get(vid, now - ROBOT_MS) as { n: number }).n;
     if (recent + 1 >= ROBOT_VIEWS) {
       flag(db, vid, 'robot', now);
-      undoVisitor(db, vid);
+      undoVisitor(db, vid, true);
       return 'robot';
     }
   }
