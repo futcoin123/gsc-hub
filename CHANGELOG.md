@@ -8,6 +8,13 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **Dashboard: "Скачать CSV".** The table as shown, as one Excel-ready file:
+  the first line gives the period, what it is compared with and when it was
+  exported; then the total and every site in the same order (favourites first)
+  with clicks, impressions, CTR, position and their changes, counter entries
+  (Google, Bing, other search, AI, other sites, direct) and the latest link
+  purchase. Hidden sites are left out; the group or console picked in the
+  header applies.
 - **Robots vs people in checkouts and clicks.** A checkout counts as a person's
   only if at least 5 seconds passed since the visitor's first page view (any
   view used to be enough); a button or link click only after a page view and

@@ -8,7 +8,7 @@
   import SortTh from '$lib/components/SortTh.svelte';
   import SiteLabel from '$lib/components/SiteLabel.svelte';
   import { TableSort } from '$lib/table-sort.svelte';
-  import { useLabels } from '$lib/site-labels.svelte';
+  import { useLabels, labelOf } from '$lib/site-labels.svelte';
   import { labelKey } from '$lib/utils/site-label';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
@@ -185,6 +185,49 @@
       dEd: ext.d - extPrev.d, pEd: pct(ext.d, extPrev.d)
     };
   });
+
+  // ── Отчёт файлом (владелица 10.12.2026: «дай тут возможность скачать
+  // отчёт»): та же таблица, что на экране, — период, сравнение, порядок строк
+  // (избранные наверху), итог; скрытые сайты не попадают. CSV через «;» и с
+  // запятой в дробях — открывается в Excel с русской локалью как есть.
+  const periodLabel = $derived(period ? (period.startDate === period.endDate ? fd(period.startDate) : `${fd(period.startDate)} – ${fd(period.endDate)}`) : '');
+  function downloadCsv() {
+    const cell = (v: unknown) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      const safe = /^[=+\-@]/.test(s) && !/^[+-]?\d/.test(s) ? `'${s}` : s;
+      return /[";\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const dec = (n: number | null, digits = 1) => (n === null ? '' : n.toFixed(digits).replace('.', ','));
+    const cmp = data.comparable;
+    const head = [
+      'Сайт', 'Метка', 'Клики', '± клики', '± клики %', 'Из Google (счётчик)', '± из Google', 'Показы', '± показы', '± показы %', 'CTR %', 'Позиция', '± позиция (плюс — поднялся)',
+      'Bing', 'Др. поиск', 'ИИ', 'Др. сайты', 'Всего не из Google', '± не из Google', 'Прямые', '± прямые', 'Последняя закупка ссылок', 'Примечание'
+    ];
+    const line = (e: Entry) => {
+      const f = figures(e);
+      const gsc = !e.manual && !e.error;
+      const last = e.buys[0];
+      return [
+        siteDomain(e.siteUrl), labelOf(e.siteUrl) ?? '', gsc ? f.clicks : '', gsc && cmp ? f.dClicks : '', gsc && cmp ? f.pClicks : '', f.eg, f.dEg,
+        gsc ? f.impr : '', gsc && cmp ? f.dImpr : '', gsc && cmp ? f.pImpr : '', gsc ? dec(f.ctr === null ? null : f.ctr * 100) : '', gsc ? dec(f.pos) : '', gsc && cmp ? dec(f.dPos) : '',
+        f.eb, f.es, f.eai, f.eo, f.ext, f.dExt, f.ed, f.dEd,
+        last ? `${fd(last.date)} · ${last.qty} ссыл. · ${last.name}${e.buys.length > 1 ? ` (всего закупок ${e.buys.length})` : ''}` : '',
+        e.manual ? 'нет в Search Console — только счётчик на сайте' : e.error ? `Google не ответил: ${e.error.slice(0, 200)}` : favs.has(hostOf(e)) ? 'в избранном' : ''
+      ].map(cell).join(';');
+    };
+    const t = totals;
+    const total = [
+      `Итого · ${visible.length} сайтов`, '', t.clicks, cmp ? t.dClicks : '', cmp ? t.pClicks : '', t.ext.g, '', t.impr, cmp ? t.dImpr : '', cmp ? t.pImpr : '',
+      dec(t.ctr === null ? null : t.ctr * 100), dec(t.pos), cmp ? dec(t.dPos) : '', t.ext.b, t.ext.s, t.ext.ai, t.ext.o, t.ext_, t.dExt, t.ext.d, t.dEd, '', ''
+    ].map(cell).join(';');
+    const title = cell(`Dashboard · период ${periodLabel}${cmp && cmpLabel ? ` · изменения к ${cmpLabel}${sameHoursNote}` : ''} · выгружено ${new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }).format(new Date())} (Берлин)`);
+    const csv = [title, '', head.map(cell).join(';'), total, ...rows.map(line)].join('\r\n') + '\r\n';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `dashboard-${period ? (period.startDate === period.endDate ? period.startDate : `${period.startDate}_${period.endDate}`) : 'period'}${cmp && cmpRange ? `-vs-${cmpRange.start === cmpRange.end ? cmpRange.start : `${cmpRange.start}_${cmpRange.end}`}` : ''}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
 
   // ── Раскрытая строка: график ──
   let open = $state<Set<string>>(new Set());
@@ -410,6 +453,7 @@
           <input type="date" class="input h-6 px-1 text-[12px]" max={period ? shiftDay(period.startDate, -1) : undefined} value={data.cmp.key === 'custom' ? data.cmp.start : customDate} onchange={(ev) => { customDate = ev.currentTarget.value; if (customDate) setCmp(customDate); }} />
         </label>
       </div>
+      <button type="button" class="btn btn-sec btn-sm" onclick={downloadCsv} disabled={!rows.length} title="Таблица как на экране одним файлом CSV (открывается в Excel): период, с чем сравнили, итог и все сайты в том же порядке, избранные наверху; скрытые сайты не попадают; если в шапке выбрана группа или консоль — только её сайты">Скачать CSV</button>
     </div>
   </header>
 
