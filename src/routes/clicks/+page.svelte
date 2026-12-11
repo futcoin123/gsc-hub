@@ -537,9 +537,9 @@
               {#each SRC_COLS as [c] (c)}<td class="num app-num" title={totals.withSrc < totals.n ? `Только сайты, чей счётчик передаёт источник: ${totals.withSrc} из ${totals.n}` : ''}>{totals.withSrc ? fmt(totals.src[c]) : '—'}</td>{/each}
               <td class="num app-num">{dur(totals.v ? totals.sec / totals.v : null)}</td>
               <td class="num app-num" title={totals.vis ? `Визитов ${totals.vis}, из них отказов ${totals.bnc}` : ''}>{totals.vis ? pct(totals.bnc / totals.vis) : '—'}</td>
-              <td class="num app-num">{fmt(totals.b)}{#if totals.rb}<span class="ml-1 text-xs text-ink-4" title={robotTitle('роботы и проверки', totals.rbWhy)}>+{fmt(totals.rb)} роб.</span>{/if}</td>
+              <td class="num app-num">{fmt(totals.b)}{#if totals.rb}<span class="block text-[11px] font-normal leading-tight text-ink-4" title={robotTitle('роботы и проверки', totals.rbWhy)}>+{fmt(totals.rb)} роб.</span>{/if}</td>
               <td class="num app-num">{pct(totals.v ? totals.b / totals.v : null)}</td>
-              <td class="num app-num">{fmt(totals.s)}{#if totals.rs}<span class="ml-1 text-xs text-ink-4" title={robotTitle('роботы и проверки', totals.rsWhy)}>+{fmt(totals.rs)} роб.</span>{/if}</td>
+              <td class="num app-num">{fmt(totals.s)}{#if totals.rs}<span class="block text-[11px] font-normal leading-tight text-ink-4" title={robotTitle('роботы и проверки', totals.rsWhy)}>+{fmt(totals.rs)} роб.</span>{/if}</td>
               <td class="num app-num">{pct(totals.v ? totals.s / totals.v : null)}</td>
             </tr>
           </thead>
@@ -572,9 +572,9 @@
                 {/each}
                 <td class="num app-num">{dur(s.avg)}</td>
                 <td class="num app-num" title={s.visits ? `Визитов ${s.visits}, из них отказов ${s.bounces}` : 'Нет данных: счётчик сайта не передаёт, откуда пришёл посетитель, или визитов ещё не было'}>{s.bounce === null ? '—' : pct(s.bounce)}</td>
-                <td class="num app-num">{fmt(s.buttons)}{#if s.rButtons}<span class="ml-1 text-xs text-ink-4" title={robotTitle('роботы и проверки', s.rbWhy)}>+{fmt(s.rButtons)} роб.</span>{/if}</td>
+                <td class="num app-num">{fmt(s.buttons)}{#if s.rButtons}<span class="block text-[11px] font-normal leading-tight text-ink-4" title={robotTitle('роботы и проверки', s.rbWhy)}>+{fmt(s.rButtons)} роб.</span>{/if}</td>
                 <td class="num app-num">{pct(s.rateButton)}</td>
-                <td class="num app-num font-semibold">{fmt(s.submits)}{#if s.rSubmits}<span class="ml-1 text-xs font-normal text-ink-4" title={robotTitle('роботы и проверки', s.rsWhy)}>+{fmt(s.rSubmits)} роб.</span>{/if}</td>
+                <td class="num app-num font-semibold">{fmt(s.submits)}{#if s.rSubmits}<span class="block text-[11px] font-normal leading-tight text-ink-4" title={robotTitle('роботы и проверки', s.rsWhy)}>+{fmt(s.rSubmits)} роб.</span>{/if}</td>
                 <td class="num app-num">{pct(s.rateSubmit)}</td>
               </tr>
               {#if open.has(s.host)}
