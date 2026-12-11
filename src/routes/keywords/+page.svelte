@@ -10,7 +10,9 @@
   import SiteGroupBar from '$lib/components/SiteGroupBar.svelte';
   import SiteGroupCell from '$lib/components/SiteGroupCell.svelte';
   import SiteLabel from '$lib/components/SiteLabel.svelte';
-  import { useLabels, sl } from '$lib/site-labels.svelte';
+  import { useLabels, sl, labelOf } from '$lib/site-labels.svelte';
+  import { excelCsv, downloadCsv } from '$lib/utils/excel-csv';
+  import { siteRows, keyRows, type SiteKeys } from '$lib/utils/keywords-csv';
   import { TableSort } from '$lib/table-sort.svelte';
   import { loadGroupItems, siteInTarget, pastGroupsOf } from '$lib/group-items.svelte';
   import { siteHref } from '$lib/utils/site';
@@ -85,6 +87,55 @@
   const fmt = (n: number) => n.toLocaleString('ru-RU');
   const fmtDay = (iso: string) => iso.split('-').reverse().join('.');
   const periodLabel = $derived(data.period.startDate === data.period.endDate ? fmtDay(data.period.startDate) : `${fmtDay(data.period.startDate)} – ${fmtDay(data.period.endDate)}`);
+
+  // ── Файлы (владелица 11.12.2026: «сделай тут возможность скачать данные») ──
+  // Оба — по сайтам, что сейчас в таблице (поиск и «скрыть без показов»
+  // учитываются), в том же порядке.
+  const stamp = () => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }).format(new Date());
+  const fileDates = $derived(data.period.startDate === data.period.endDate ? data.period.startDate : `${data.period.startDate}_${data.period.endDate}`);
+  function downloadSites() {
+    const lines = sites.map((s) => ({
+      site: display(s.siteUrl), label: labelOf(s.siteUrl) ?? '', console: s.accountLabel ?? s.accountEmail, manual: s.manual, error: s.error,
+      map: data.keyMap[s.siteUrl] ?? null, impressions: s.impressions, clicks: s.clicks, ctr: s.ctr, position: s.position,
+      visits: data.visits[s.siteUrl]?.ext ?? 0, direct: data.visits[s.siteUrl]?.direct ?? 0, pay: data.pay[s.siteUrl] ?? 0,
+      purchases: pastGroupsOf(s.siteUrl), languages: locale[s.siteUrl]?.languages ?? [], geos: locale[s.siteUrl]?.geos ?? []
+    }));
+    downloadCsv(`sites-keys-${fileDates}.csv`, excelCsv(siteRows(lines), `Ключи сайтов · период ${periodLabel} · ${lines.length} сайтов · выгружено ${stamp()} (Берлин)`));
+  }
+  // Все ключи Google всех сайтов таблицы — по сайту за раз (как при раскрытии строки), по 4 сразу.
+  let keysProgress = $state<{ done: number; total: number } | null>(null);
+  async function downloadKeys() {
+    const list = sites;
+    const out: SiteKeys[] = new Array(list.length);
+    keysProgress = { done: 0, total: list.length };
+    let next = 0;
+    const work = async () => {
+      while (next < list.length) {
+        const i = next++;
+        const s = list[i];
+        const base = { site: display(s.siteUrl), label: labelOf(s.siteUrl) ?? '', rows: [], keyMap: null, checkouts: {} };
+        if (s.manual) out[i] = { ...base, note: 'нет в Search Console — ключей Google нет' };
+        else {
+          try {
+            const r = await fetch(`/keywords/rows?site=${encodeURIComponent(s.siteUrl)}&acc=${encodeURIComponent(s.accountId)}&p=${data.period.key}`);
+            if (!r.ok) throw new Error((await r.text()).slice(0, 150) || `HTTP ${r.status}`);
+            const j = await r.json();
+            out[i] = { ...base, rows: j.rows ?? [], keyMap: j.keyMap ?? null, checkouts: j.checkouts ?? {}, note: (j.rows ?? []).length ? undefined : 'ключей за период нет' };
+          } catch (e) {
+            out[i] = { ...base, note: `не загрузилось: ${(e as Error).message}` };
+          }
+        }
+        keysProgress = { done: (keysProgress?.done ?? 0) + 1, total: list.length };
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, list.length) }, work));
+      const rows = keyRows(out);
+      downloadCsv(`all-keys-${fileDates}.csv`, excelCsv(rows, `Все ключи сайтов · период ${periodLabel} · ${list.length} сайтов, ${rows.length - 1} строк · выгружено ${stamp()} (Берлин)`));
+    } finally {
+      keysProgress = null;
+    }
+  }
 </script>
 
 <svelte:head><title>Ключи сайтов · GSC Hub</title></svelte:head>
@@ -102,6 +153,10 @@
       <label class="flex items-center gap-1 text-ink-2"><input type="checkbox" bind:checked={hideEmpty} /> скрыть сайты без показов</label>
       <span class="text-ink-3">{fmt(data.sites.length)} сайтов · {fmt(total.i)} показов · {fmt(total.c)} кликов · перешли к оплате {fmt(data.payTotal)}</span>
       <span class="text-ink-4">Сайты консолей, отмеченных галочкой «Использовать» на странице Accounts.</span>
+      <span class="ml-auto flex items-center gap-2">
+        <button type="button" class="btn btn-sec btn-sm" onclick={downloadSites} disabled={!sites.length} title="Таблица как на экране одним файлом CSV (открывается в Excel): сайты в том же порядке с ключами карты, показами, кликами, CTR, позицией, входами, переходами к оплате, закупками, языком и гео. Поиск и «скрыть сайты без показов» учитываются">Скачать CSV</button>
+        <button type="button" class="btn btn-sec btn-sm" onclick={downloadKeys} disabled={!sites.length || keysProgress !== null} title="Все ключи Google всех сайтов таблицы за период одним файлом CSV: строка на ключ и страницу — пометка карты (главный/второстепенный), тип ключа, позиция, показы, клики, CTR и переходы к оплате со страницы. Загружается по сайту, как при раскрытии строки — для всех сайтов это до минуты">{keysProgress ? `Ключи: ${keysProgress.done} из ${keysProgress.total}…` : 'Все ключи (CSV)'}</button>
+      </span>
     </div>
     <SiteGroupBar />
     <div class="px-3 py-2"><GroupBar /></div>

@@ -8,6 +8,15 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **«Ключи сайтов» as files.** Two buttons above the table. "Скачать CSV" is
+  the table as shown: sites in the same order with the map's main and
+  secondary keywords (with volumes), impressions, clicks, CTR, position,
+  counter entries and checkouts, link purchases, language and geo. "Все ключи
+  (CSV)" is every Google query of every site in the table for the period, one
+  row per query and page: map mark, keyword type, position, impressions,
+  clicks, CTR and checkouts from the page (as in the expanded row); it loads
+  site by site with progress on the button. The search box and "hide sites
+  without impressions" apply.
 - **Dashboard: "Скачать CSV".** The table as shown, as one Excel-ready file:
   the first line gives the period, what it is compared with and when it was
   exported; then the total and every site in the same order (favourites first)
